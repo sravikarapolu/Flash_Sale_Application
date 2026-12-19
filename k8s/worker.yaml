@@ -1,0 +1,20 @@
+# Persistence queue consumer + hold-expiry sweeper + reconciler.
+# All of these are safe to run on several pods (Lua scripts and SET NX make them idempotent),
+# but the queue worker is FIFO (concurrency 1), so 2 replicas give failover without reordering risk.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: worker, namespace: flashsale }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: worker } }
+  template:
+    metadata: { labels: { app: worker } }
+    spec:
+      containers:
+        - name: worker
+          image: flashsale:latest
+          env: [{ name: ROLE, value: worker }]
+          envFrom:
+            - configMapRef: { name: flashsale-config }
+            - secretRef: { name: flashsale-secrets }
+          resources: { requests: { cpu: 250m, memory: 192Mi }, limits: { cpu: "1", memory: 384Mi } }

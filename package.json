@@ -1,0 +1,33 @@
+{
+  "name": "flash-sale",
+  "version": "1.0.0",
+  "description": "Real-time inventory allocation for an e-commerce flash sale",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "start:worker": "ROLE=worker node src/server.js",
+    "test": "jest --runInBand --forceExit",
+    "test:real": "node scripts/test-real.js",
+    "demo:race": "node scripts/race.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bullmq": "^6.7.16",
+    "express": "^5.3.0",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
+    "prom-client": "^15.1.3"
+  },
+  "devDependencies": {
+    "ioredis-mock": "^9.0.0",
+    "jest": "^30.5.2",
+    "pg-mem": "^3.0.14",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testTimeout": 30000
+  }
+}

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diwali Mega Sale | Stampede test</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <nav aria-label="Pages">
+    <a href="/" title="The customer's view of the sale">Shop</a>
+    <a href="/customers.html" title="Watch several named customers compete">Customers</a>
+    <a class="on" href="/sim.html" aria-current="page" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+  </nav>
+</div></header>
+
+<main>
+  <h1 class="page-title">Stampede test</h1>
+  <p class="page-sub">Release a crowd of virtual customers at the same moment and check the result: exactly as many winners as there are units, never more, and everyone else told clearly.</p>
+
+  <div class="notice bad banner-err" id="offline" role="alert"><b>Cannot reach the server.</b> Retrying&hellip;</div>
+
+  <div class="grid-side">
+    <section class="card" aria-label="Controls">
+      <div class="stats" id="stats" style="grid-template-columns:repeat(2,1fr)">
+        <div class="stat"><b id="sStock">&ndash;</b><span>units left (server)</span></div>
+        <div class="stat"><b id="sTotal">&ndash;</b><span>units in total</span></div>
+        <div class="stat ok"><b id="sWin">0</b><span>got a phone</span></div>
+        <div class="stat" style="--x:0"><b id="sLine" style="color:var(--info)">0</b><span>in the line</span></div>
+        <div class="stat bad"><b id="sLose">0</b><span>sold out</span></div>
+        <div class="stat warn"><b id="sThr">0</b><span>throttled</span></div>
+      </div>
+      <p style="margin:10px 0 0;color:var(--muted);font-size:12.5px">Race time: <b id="sMs" style="color:var(--ink)">&ndash;</b> ms for the whole crowd</p>
+
+      <div class="divider"></div>
+      <label class="f" for="n">Number of customers (1&ndash;1000)</label>
+      <input id="n" type="number" inputmode="numeric" min="1" max="1000" step="1" value="20" aria-describedby="nerr">
+      <div class="field-err" id="nerr" role="alert"></div>
+
+      <div class="btns" style="margin-top:6px">
+        <button class="btn btn-primary btn-lg btn-block" id="race" type="button">Release all at once</button>
+        <button class="btn btn-success" id="pay" type="button" disabled>Winners pay</button>
+        <button class="btn btn-outline" id="cancel" type="button" disabled>Winners cancel</button>
+        <button class="btn btn-outline" id="expire" type="button" title="Pretend every unpaid cart ran out of time">Expire unpaid carts</button>
+        <button class="btn btn-outline" id="reset" type="button" title="Back to full stock">Reset sale</button>
+      </div>
+      <p style="margin:14px 0 0;color:var(--muted);font-size:12.5px"><b>Tip.</b> After the race, press <b>Winners cancel</b> or <b>Expire unpaid carts</b>. The freed units go to the customers in line, first in line first.</p>
+    </section>
+
+    <section class="card" aria-label="Results">
+      <div class="legend" aria-label="Legend">
+        <span><i style="background:#fbf8f2"></i>waiting to click</span>
+        <span><i style="background:var(--ok-bg)"></i>got a phone</span>
+        <span><i style="background:var(--info-bg)"></i>in the line</span>
+        <span><i style="background:var(--bad-bg)"></i>sold out</span>
+        <span><i style="background:var(--warn-bg)"></i>throttled</span>
+        <span><i style="background:var(--gold-soft)"></i>paid</span>
+        <span><i style="background:#eceef2"></i>returned</span>
+      </div>
+      <div class="tiles" id="users" aria-label="Virtual customers"><div class="empty">Press <b>Release all at once</b> to start.</div></div>
+      <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">Waiting for the first race.</div>
+      <div class="log" id="log" style="margin-top:14px;max-height:170px" aria-live="off"></div>
+      <p style="margin:12px 0 0;color:var(--muted);font-size:12.5px">A browser sends only about six requests at a time to one host. For a truly simultaneous blast, run <code>node scripts/race.js 20 http://localhost:8080</code>. The result is identical, because Redis decides one request at a time.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">Node.js &middot; Redis (atomic Lua scripts) &middot; PostgreSQL &middot; first come, first served &middot; payment gateway simulated in this demo</footer>
+
+<script src="/common.js"></script>
+<script>
+const { $, esc, clock, api, fresh, SKU } = FS;
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+const MAX = 1000;
+let users = [], runId = 0, failures = 0, lastSale = null;
+
+const log = (t) => { const l = $('log'); l.textContent += clock() + '  ' + t + '\n'; l.scrollTop = l.scrollHeight; };
+const hdr = (u) => ({ 'x-user-id': u.id, 'Content-Type': 'application/json' });
+const verdict = (kind, html) => { const v = $('verdict'); v.className = 'notice ' + kind; v.innerHTML = html; };
+
+async function refreshStock() {
+  const r = await api(fresh('/api/sale/' + SKU));
+  if (!r.ok) { if (++failures >= 2) $('offline').style.display = 'block'; return lastSale; }
+  failures = 0; $('offline').style.display = 'none';
+  lastSale = r.body; $('sStock').textContent = r.body.stock; $('sTotal').textContent = r.body.total;
+  return r.body;
+}
+setInterval(() => { if (!document.hidden) refreshStock(); }, 1000); refreshStock();
+
+// ---------------------------------------------------------------- tiles
+const LABEL = { wait: '\u2026', win: 'phone', line: 'in line', lose: 'sold out', thr: 'throttled', paid: 'paid', canc: 'returned' };
+function draw() {
+  if (!users.length) $('users').innerHTML = '<div class="empty">Press <b>Release all at once</b> to start.</div>';
+  else $('users').innerHTML = users.map((u) =>
+    '<div class="tile ' + u.cls + '" title="' + esc(u.id) + '"><b>#' + u.n + '</b>' +
+    esc(u.cls === 'line' && u.pos ? 'line #' + u.pos : LABEL[u.cls]) + (u.ms != null ? '<br>' + u.ms + ' ms' : '') + '</div>').join('');
+  const c = (k) => users.filter((u) => u.cls === k).length;
+  $('sWin').textContent = c('win') + c('paid');            // people who hold or own a phone right now
+  $('sLine').textContent = c('line'); $('sLose').textContent = c('lose'); $('sThr').textContent = c('thr');
+}
+const set = (u, cls) => { u.cls = cls; };
+
+async function fire(u) {
+  const t = performance.now();
+  const r = await api('/api/sale/' + SKU + '/cart', { method: 'POST', headers: { ...hdr(u), 'Idempotency-Key': uuid() }, timeout: 30000 });
+  u.ms = Math.round(performance.now() - t);
+  if (r.status === 201) { u.rid = r.body.reservationId; set(u, 'win'); }
+  else if (r.status === 409) { u.pos = r.body.waitlistPosition; set(u, r.body.waitlisted ? 'line' : 'lose'); }
+  else set(u, 'thr');                          // 429, 503 or a network error: never reached the inventory
+  draw();
+}
+
+function lock(on) {
+  ['race', 'reset', 'expire'].forEach((id) => { $(id).disabled = on; });
+  $('n').disabled = on;
+  if (on) $('pay').disabled = $('cancel').disabled = true;
+}
+const winners = () => users.filter((u) => u.cls === 'win');
+const unlockWinners = () => { $('pay').disabled = $('cancel').disabled = winners().length === 0; };
+
+// ---------------------------------------------------------------- the race
+$('race').onclick = async () => {
+  const raw = $('n').value.trim();
+  const asked = Number(raw);
+  if (!raw || !Number.isFinite(asked) || asked < 1 || !Number.isInteger(asked)) {
+    $('n').setAttribute('aria-invalid', 'true'); $('nerr').textContent = 'Enter a whole number from 1 to ' + MAX + '.'; return;
+  }
+  $('n').removeAttribute('aria-invalid'); $('nerr').textContent = '';
+  const n = Math.min(MAX, asked);
+  $('n').value = n;
+  if (asked > MAX) log('You asked for ' + asked.toLocaleString() + ' customers; this page is capped at ' + MAX.toLocaleString() + '.');
+  runId++;
+  users = Array.from({ length: n }, (_, i) => ({ n: i + 1, id: 'sim' + runId + '-' + Date.now().toString(36) + '-' + (i + 1), cls: 'wait', ms: null }));
+  draw(); lock(true);
+  const before = (await refreshStock()) || { stock: 0, total: 0 };
+  log(n + ' customers click together; ' + before.stock + ' of ' + before.total + ' unit(s) available at the start');
+  if (before.stock < before.total) log('Note: ' + (before.total - before.stock) + ' unit(s) are already held or sold. Press "Reset sale" for a full set.');
+  const t0 = performance.now();
+  await Promise.all(users.map(fire));
+  $('sMs').textContent = Math.round(performance.now() - t0);
+  await new Promise((r) => setTimeout(r, 300));
+  const after = (await refreshStock()) || { stock: '?' };
+  const wins = users.filter((u) => u.cls === 'win').length;
+  const expected = Math.min(n, before.stock);
+  const thr = users.filter((u) => u.cls === 'thr').length;
+  const line = users.filter((u) => u.cls === 'line').length;
+  if (wins === expected) {
+    verdict('ok', '<b>Exactly ' + wins + ' of ' + n + ' got a phone</b> (stock was ' + before.stock + '). ' + line + ' joined the waiting line. Server stock is now ' + after.stock + '. No overselling, no duplicates.');
+  } else if (wins < expected && thr > 0) {
+    verdict('warn', '<b>' + wins + ' got a phone.</b> ' + thr + ' request(s) were throttled before they reached the inventory, so ' + (expected - wins) + ' unit(s) remain. Nobody was oversold.');
+  } else {
+    verdict('bad', '<b>Unexpected:</b> ' + wins + ' winners for ' + expected + ' expected. Check the server logs.');
+  }
+  log('result: ' + wins + ' got a phone, ' + line + ' in line, ' + users.filter((u) => u.cls === 'lose').length + ' sold out, ' + thr + ' throttled');
+  lock(false); unlockWinners();
+};
+
+// ---------------------------------------------------------------- after the race
+$('pay').onclick = async () => {
+  lock(true);
+  const ws = winners();
+  await Promise.all(ws.map(async (u) => {
+    const o = await api('/api/checkout/' + u.rid, { method: 'POST', headers: hdr(u) });
+    if (!o.ok || !o.body.paymentId) return;
+    const p = await api('/api/dev/pay/' + o.body.paymentId, { method: 'POST', headers: hdr(u), body: '{}' });
+    if (p.body.outcome === 'PAID') { set(u, 'paid'); draw(); }
+  }));
+  log(ws.length + ' winner(s) paid. Those units are sold for good.');
+  const r = await tilesFromServer();
+  if (r && r.closed) {
+    log('Every unit is now sold, so the waiting line closed: ' + r.closed + ' customer(s) were told sold out.');
+    verdict('ok', '<b>Payments confirmed.</b> Every unit is sold for good, so the waiting line closed and ' + r.closed + ' waiting customer(s) were told sold out.');
+  } else verdict('ok', '<b>Payments confirmed.</b> Paid units never return to stock.');
+  await refreshStock(); lock(false); unlockWinners();
+};
+
+$('cancel').onclick = async () => {
+  lock(true);
+  const ws = winners();
+  await Promise.all(ws.map(async (u) => { await api('/api/reservations/' + u.rid, { method: 'DELETE', headers: hdr(u) }); set(u, 'canc'); draw(); }));
+  log(ws.length + ' winner(s) abandoned their carts.');
+  await syncPromoted(ws.length + ' unit(s) freed'); lock(false); unlockWinners();
+};
+
+// Customers in line are handed freed units automatically: reflect that on their tiles.
+async function tilesFromServer() {
+  const h = await api('/api/dev/holders');
+  if (!h.ok) { log('could not read the server ledger (' + (h.body.error || h.status) + ')'); return null; }
+  let promoted = 0, closed = 0;
+  for (const u of users) {
+    if (u.cls !== 'line') continue;
+    const m = h.body.reservations.filter((x) => x.userId === u.id && x.status === 'HELD').pop();
+    const at = h.body.waitlist.indexOf(u.id);
+    if (m) { u.rid = m.id; set(u, 'win'); promoted++; }
+    else if (at >= 0) u.pos = at + 1;                  // still waiting: the line moved up
+    else { set(u, 'lose'); closed++; }                 // no longer queued: the line closed, everything is sold
+  }
+  draw();
+  return { promoted, closed };
+}
+
+async function syncPromoted(what) {
+  const r = await tilesFromServer(); if (!r) return;
+  log(what + ': ' + r.promoted + ' customer(s) from the line were handed a unit automatically, in order of arrival.');
+  if (r.closed) log('Every unit is now sold, so the waiting line closed: ' + r.closed + ' customer(s) were told sold out.');
+  verdict('warn', '<b>' + what + '.</b> ' + r.promoted + ' customer(s) from the line now hold a phone. Any freed units beyond that went back to stock.' +
+    (r.closed ? ' Every unit is sold, so the line closed and ' + r.closed + ' waiting customer(s) were told sold out.' : ''));
+  await refreshStock();
+}
+
+$('expire').onclick = async () => {
+  lock(true);
+  const r = await api('/api/dev/expire', { method: 'POST' });
+  if (!r.ok) { lock(false); unlockWinners(); return log('could not expire carts (' + (r.body.error || r.status) + ')'); }
+  for (const u of users) if (u.cls === 'win') set(u, 'canc');   // their unpaid carts just ran out
+  await syncPromoted('Time ran out on ' + r.body.released + ' unpaid cart(s)');
+  lock(false); unlockWinners();
+};
+
+$('reset').onclick = async () => {
+  lock(true);
+  const r = await api('/api/dev/reset', { method: 'POST' });
+  if (!r.ok) { lock(false); return log('could not reset (' + (r.body.error || r.status) + ')'); }
+  users = []; draw(); runId = 0; $('log').textContent = '';
+  ['sWin', 'sLine', 'sLose', 'sThr'].forEach((i) => { $(i).textContent = 0; }); $('sMs').textContent = '\u2013';
+  verdict('', '<b>Sale reset.</b> Full stock, and nobody has a cart.');
+  await refreshStock(); lock(false); $('pay').disabled = $('cancel').disabled = true;
+};
+$('n').addEventListener('input', () => { $('nerr').textContent = ''; $('n').removeAttribute('aria-invalid'); });
+</script>
+</body>
+</html>

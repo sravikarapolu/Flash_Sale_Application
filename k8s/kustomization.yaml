@@ -1,0 +1,10 @@
+# kubectl kustomize k8s/ --load-restrictor LoadRestrictionsNone | kubectl apply -f -
+# (edge-main is generated from ../edge/nginx.conf: one source of truth, hence the flag)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [namespace.yaml, config.yaml, api.yaml, worker.yaml, edge.yaml]
+configMapGenerator:
+  - name: edge-main
+    namespace: flashsale
+    files: [nginx.conf=../edge/nginx.conf]
+generatorOptions: { disableNameSuffixHash: true }

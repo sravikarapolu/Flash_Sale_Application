@@ -1,0 +1,48 @@
+# OpenResty edge gate: per-IP limit + SOLD-OUT short circuit + 1 s cache of the sale page.
+# The production nginx.conf is shared with Docker Compose; only the resolver/upstream differ.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: edge-upstream, namespace: flashsale }
+data:
+  upstream.conf: |
+    resolver kube-dns.kube-system.svc.cluster.local valid=5s ipv6=off;
+    upstream api_pool {
+      zone api_pool 64k;
+      least_conn;
+      server api.flashsale.svc.cluster.local:3000 resolve;
+      keepalive 512;
+    }
+  limits.conf: |
+    limit_req_zone $binary_remote_addr zone=perip:10m rate=50r/s;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: edge, namespace: flashsale }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: edge } }
+  template:
+    metadata: { labels: { app: edge } }
+    spec:
+      containers:
+        - name: edge
+          image: openresty/openresty:alpine
+          ports: [{ containerPort: 80 }]
+          readinessProbe: { httpGet: { path: /edge/status, port: 80 }, periodSeconds: 3 }
+          volumeMounts:
+            - { name: main, mountPath: /usr/local/openresty/nginx/conf/nginx.conf, subPath: nginx.conf }
+            - { name: inc, mountPath: /etc/edge }
+          resources: { requests: { cpu: 500m, memory: 128Mi }, limits: { cpu: "2", memory: 256Mi } }
+      volumes:
+        - name: main
+          configMap: { name: edge-main }
+        - name: inc
+          configMap: { name: edge-upstream }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: edge, namespace: flashsale }
+spec:
+  type: LoadBalancer      # or put an Ingress / CDN (CloudFront, Cloudflare) in front of it
+  selector: { app: edge }
+  ports: [{ port: 80, targetPort: 80 }]

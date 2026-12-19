@@ -1,0 +1,64 @@
+# docker compose up --build --scale api=3
+# Browse http://localhost:8080 (served through the OpenResty edge gate)  |  Grafana-ready metrics: http://localhost:8080/metrics
+x-app-env: &app-env
+  NODE_ENV: development          # keeps the /api/dev/pay gateway simulator on
+  REDIS_URL: redis://redis:6379
+  DATABASE_URL: postgres://flash:flash@postgres:5432/flashsale
+  QUEUE_MODE: bullmq
+  TOTAL_STOCK: ${TOTAL_STOCK:-10}
+  HOLD_TTL_SEC: ${HOLD_TTL_SEC:-300}
+  RATE_LIMIT_PER_IP: ${RATE_LIMIT_PER_IP:-600}   # raise only for load tests (one generator = one IP)
+  MAX_INFLIGHT: ${MAX_INFLIGHT:-5000}
+  SALE_START_AT: ${SALE_START_AT:-}              # e.g. 2026-11-08T12:00:00+05:30 (empty = open now)
+  SALE_END_AT: ${SALE_END_AT:-}
+  WAITLIST_CAP: ${WAITLIST_CAP:-5000}            # when sold out AND this many are waiting, the edge answers for us
+  JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}    # mock | razorpay
+  RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+  PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-dev-webhook-secret}
+  NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+  TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+  TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]   # survive restarts
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, timeout: 3s, retries: 10 }
+
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: flash, POSTGRES_PASSWORD: flash, POSTGRES_DB: flashsale }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U flash"], interval: 3s, timeout: 3s, retries: 10 }
+
+  # Stateless API replicas: scale horizontally with --scale api=N
+  api:
+    restart: unless-stopped
+    build: .
+    environment: { <<: *app-env, ROLE: api }
+    depends_on: { redis: { condition: service_healthy }, postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"], interval: 3s, timeout: 3s, retries: 20, start_period: 5s }
+
+  # Single worker: drains the persistence queue (FIFO), expires holds, reconciles.
+  worker:
+    restart: unless-stopped
+    build: .
+    environment: { <<: *app-env, ROLE: worker }
+    depends_on: { redis: { condition: service_healthy }, postgres: { condition: service_healthy } }
+
+  # Edge gate (OpenResty): load balancing, per-IP limit, and the SOLD-OUT SHORT CIRCUIT that
+  # answers a stampede in memory once the line is full (see edge/nginx.conf).
+  # Load tests: EDGE_LIMITS=./edge/limits.loadtest.conf docker compose up -d
+  edge:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./edge/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ${EDGE_LIMITS:-./edge/limits.conf}:/etc/edge/limits.conf:ro
+      - ./edge/upstream.docker.conf:/etc/edge/upstream.conf:ro
+    ports: ["8080:80"]
+    depends_on: { api: { condition: service_healthy } }   # no 502s while the replicas boot
+
+volumes:
+  pgdata:

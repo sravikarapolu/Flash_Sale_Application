@@ -1,0 +1,15 @@
+# Non-secret settings. Redis and Postgres should be MANAGED services in production
+# (e.g. ElastiCache with Multi-AZ failover, RDS Multi-AZ) - put their addresses in the Secret below.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: flashsale-config, namespace: flashsale }
+data:
+  NODE_ENV: production
+  QUEUE_MODE: bullmq
+  PERSIST_MODE: sync
+  TOTAL_STOCK: "10"
+  HOLD_TTL_SEC: "300"
+  SALE_START_AT: "2026-11-08T12:00:00+05:30"   # the 12:00 PM opening, in IST
+  WAITLIST_CAP: "5000"
+  MAX_INFLIGHT: "5000"
+  PAYMENT_PROVIDER: razorpay

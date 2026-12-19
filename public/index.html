@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diwali Mega Sale | Shop</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <nav aria-label="Pages">
+    <a class="on" href="/" aria-current="page" title="The customer's view of the sale">Shop</a>
+    <a href="/customers.html" title="Watch several named customers compete">Customers</a>
+    <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+  </nav>
+</div></header>
+
+<main>
+  <h1 class="page-title">Mobile phone flash sale</h1>
+  <p class="page-sub">Ten units, one per customer, sold first come, first served. If someone doesn't pay in time, their unit passes to the next customer in line.</p>
+
+  <div class="notice bad banner-err" id="offline" role="alert"><b>Connection lost.</b> Live stock is paused. Reconnecting&hellip;</div>
+
+  <div class="grid-shop">
+    <!-- product -->
+    <section class="card" aria-labelledby="ptitle">
+      <div class="product">
+        <div class="art" aria-hidden="true">
+          <svg width="64" height="112" viewBox="0 0 64 112" fill="none">
+            <rect x="2" y="2" width="60" height="108" rx="12" fill="#1c1f2a"/>
+            <rect x="7" y="12" width="50" height="88" rx="5" fill="#f5ebcc"/>
+            <rect x="22" y="5" width="20" height="3.5" rx="1.75" fill="#3a3f4f"/>
+            <circle cx="32" cy="56" r="14" fill="#6e1230"/><rect x="29" y="44" width="6" height="24" rx="3" fill="#b58a1b" transform="rotate(45 32 56)"/>
+          </svg>
+        </div>
+        <div>
+          <span class="badge" id="pill"><i></i><span id="pilltxt">Loading</span></span>
+          <h2 id="ptitle">Mobile Phone</h2>
+          <div class="price"><b id="price">&nbsp;</b><s id="old"></s><span class="off" id="disc"></span></div>
+        </div>
+      </div>
+
+      <div class="meta">
+        <div><b id="mLeft">&ndash;</b><span>units left</span></div>
+        <div><b>1 per customer</b><span>purchase limit</span></div>
+        <div><b id="mHold">&ndash;</b><span>to pay once reserved</span></div>
+      </div>
+
+      <div class="notice info" id="cd" style="display:none;margin-top:18px" role="timer">
+        <b>Sale opens in <span id="cdt" style="font-variant-numeric:tabular-nums">--:--:--</span></b>
+      </div>
+
+      <div class="stockline"><b id="stock">&nbsp;</b><span id="stockhint"></span></div>
+      <div class="bar" role="progressbar" aria-label="Units remaining" aria-valuemin="0" aria-valuemax="10" id="barwrap"><div id="fill"></div></div>
+      <p class="hint" style="margin:10px 0 0;color:var(--muted);font-size:12.5px"><span class="badge" id="conn" style="padding:1px 8px"><i></i><span id="conntxt">Connecting</span></span> &nbsp;Stock updates live from the server.</p>
+    </section>
+
+    <!-- your order -->
+    <section class="card" aria-labelledby="otitle">
+      <h3 id="otitle">Your order</h3>
+      <p class="hint">Pick any customer id. Open this page in another tab with a different id to compete against yourself.</p>
+
+      <label class="f" for="uid">Customer id</label>
+      <input id="uid" autocomplete="off" spellcheck="false" maxlength="64" aria-describedby="uiderr">
+      <div class="field-err" id="uiderr" role="alert"></div>
+
+      <ol class="steps" aria-label="Order progress">
+        <li id="s1" class="now">Add to cart</li>
+        <li id="s2">Pay</li>
+        <li id="s3">Confirmed</li>
+      </ol>
+
+      <div class="notice" id="msg" role="status" aria-live="polite">Ready when you are. Press <b>Add to cart</b> to reserve a phone.</div>
+      <div class="timer" id="holdwrap" style="display:none" aria-hidden="true"><div id="hold"></div></div>
+
+      <dl class="order" id="summary" hidden></dl>
+
+      <div class="btns" style="margin-top:18px">
+        <button class="btn btn-primary btn-lg btn-block" id="cart" type="button">Add to cart</button>
+        <button class="btn btn-success" id="pay" type="button" disabled>Pay now</button>
+        <button class="btn btn-outline" id="cancel" type="button" disabled>Cancel</button>
+      </div>
+      <p style="margin:14px 0 0;color:var(--muted);font-size:12.5px">Demo note: the payment gateway is simulated. A real gateway would call our signed webhook after you pay.</p>
+      <div id="demoTools" hidden style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-2);display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" id="resetSale" type="button">Reset demo sale</button>
+        <span style="color:var(--muted);font-size:12.5px">Demo only. Puts every phone back on sale and clears all carts, so you can run it again.</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="how">
+    <div><b>1. Reserve</b><span>One atomic step in Redis checks the stock and takes a unit, so two customers can never get the same phone.</span></div>
+    <div><b>2. Pay in time</b><span>Your reservation is held for a limited time. Pay before it runs out and the unit is yours for good.</span></div>
+    <div><b>3. Pass it on</b><span>Miss the deadline or cancel, and the unit goes straight to the first customer waiting in line.</span></div>
+  </div>
+</main>
+
+<footer class="foot">Node.js &middot; Redis (atomic Lua scripts) &middot; PostgreSQL &middot; first come, first served &middot; payment gateway simulated in this demo</footer>
+
+<script src="/common.js"></script>
+<script>
+const { $, rupee, esc, mmss, api, explain, validId, SKU } = FS;
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+
+let sale = null, skew = 0;                       // skew: server clock minus ours; the sale runs on the SERVER's clock
+let stage = 'idle';                              // idle | line | cart | paid
+let rid = null, holdTimer = null, waitTimer = null, news = null, working = false, idOk = true;
+const now = () => Date.now() + skew;
+const uid = () => $('uid').value.trim();
+const hdr = () => ({ 'x-user-id': uid(), 'Content-Type': 'application/json' });
+
+$('uid').value = 'user' + Math.floor(Math.random() * 1e6);
+
+// ---------------------------------------------------------------- messages
+let customMsg = false;   // true while the message is the result of something the customer did
+function paintMsg(kind, title, text) {
+  const m = $('msg');
+  const html = (title ? '<b>' + esc(title) + '</b> ' : '') + esc(text);
+  if (m.dataset.k === kind && m.innerHTML === html) return;
+  m.className = 'notice ' + kind; m.dataset.k = kind; m.innerHTML = html;
+}
+function say(kind, title, text = '') { customMsg = true; paintMsg(kind, title, text); }
+
+// The resting message tells the truth about the sale instead of always inviting a click.
+function showIdle() {
+  customMsg = false;
+  const st = sale ? sale.status : 'LIVE';
+  if (st === 'SOLD_OUT') paintMsg('bad', 'Sold out.', 'All ' + (sale.total || 10) + ' phones have been bought' + (sale.lineFull ? ' and nothing is waiting to be released.' : '. You can join the waiting line in case a cart is not paid in time.'));
+  else if (st === 'UPCOMING') paintMsg('info', 'Not open yet.', 'The sale starts at the time shown above.');
+  else if (st === 'ENDED') paintMsg('', 'This sale has ended.', '');
+  else paintMsg('', '', 'Ready when you are. Press Add to cart to reserve a phone.');
+}
+
+// ---------------------------------------------------------------- what the buttons say and allow
+function paint() {
+  const st = sale ? sale.status : 'LIVE';
+  const open = st === 'LIVE' || st === 'SOLD_OUT';
+  const cartBtn = $('cart');
+  let label = 'Add to cart', disabled = working || !idOk;
+  if (stage === 'cart') { label = 'In your cart'; disabled = true; }
+  else if (stage === 'paid') { label = 'Purchased'; disabled = true; }
+  else if (stage === 'line') { label = 'Waiting in line'; disabled = true; }
+  else if (st === 'UPCOMING') { label = 'Sale not started'; disabled = true; }
+  else if (st === 'ENDED') { label = 'Sale ended'; disabled = true; }
+  else if (st === 'SOLD_OUT' && sale.lineFull) { label = 'Sold out'; disabled = true; }   // nothing left and no line to join
+  else if (st === 'SOLD_OUT') label = 'Join the waiting line';
+  if (!open && stage === 'idle') disabled = true;
+  cartBtn.disabled = disabled;
+  cartBtn.innerHTML = (working && stage === 'idle' ? '<span class="spin"></span>' : '') + label;
+
+  $('pay').disabled = working || stage !== 'cart';
+  $('cancel').disabled = working || (stage !== 'cart' && stage !== 'line');
+  $('cancel').textContent = stage === 'line' ? 'Leave the line' : 'Cancel cart';
+
+  const done = stage === 'paid', inCart = stage === 'cart';
+  $('s1').className = stage === 'idle' || stage === 'line' ? 'now' : 'done';
+  $('s2').className = done ? 'done' : inCart ? 'now' : '';
+  $('s3').className = done ? 'done' : '';
+}
+
+// ---------------------------------------------------------------- the sale (live from the server)
+function render(s) {
+  sale = s;
+  if (s.serverNow) skew = s.serverNow - Date.now();
+  $('price').textContent = rupee(s.salePrice);
+  $('old').textContent = rupee(s.originalPrice);
+  $('disc').textContent = s.discountPercent + '% off';
+  const map = { LIVE: ['ok live', 'Live now'], SOLD_OUT: ['bad', 'Sold out'], UPCOMING: ['info', 'Starting soon'], ENDED: ['', 'Ended'] };
+  const [cls, txt] = map[s.status] || ['', s.status];
+  $('pill').className = 'badge ' + cls; $('pilltxt').textContent = txt;
+  const total = s.total || 10;
+  $('stock').textContent = s.status === 'SOLD_OUT' ? 'All units claimed' : s.stock + ' of ' + total + ' available';
+  $('stockhint').textContent = (total - s.stock) + ' claimed';
+  $('mLeft').textContent = s.stock;
+  if (s.holdSeconds) $('mHold').textContent = s.holdSeconds >= 60 ? Math.round(s.holdSeconds / 60) + ' min' : s.holdSeconds + ' s';
+  const pct = Math.max(0, (s.stock / total) * 100);
+  $('fill').style.width = pct + '%';
+  $('fill').className = s.stock === 0 ? 'none' : s.stock <= Math.ceil(total * 0.3) ? 'low' : '';
+  $('barwrap').setAttribute('aria-valuenow', s.stock); $('barwrap').setAttribute('aria-valuemax', total);
+  paint();
+  if (stage === 'idle' && !customMsg) showIdle();
+}
+
+setInterval(() => {   // countdown to the opening instant
+  const box = $('cd');
+  if (!sale || sale.status !== 'UPCOMING') { box.style.display = 'none'; return; }
+  const ms = Math.max(0, sale.startsAt - now());
+  const p = (n) => String(Math.floor(n)).padStart(2, '0');
+  box.style.display = 'block';
+  $('cdt').textContent = p(ms / 3600000) + ':' + p((ms / 60000) % 60) + ':' + p((ms / 1000) % 60);
+  if (ms === 0) api('/api/sale/' + SKU).then((r) => r.ok && render(r.body));
+}, 250);
+
+function connect() {
+  const es = new EventSource('/api/sale/' + SKU + '/stream');
+  es.onopen = () => { $('offline').style.display = 'none'; $('conn').className = 'badge ok live'; $('conntxt').textContent = 'Live'; };
+  es.onmessage = (e) => render(JSON.parse(e.data));
+  es.onerror = () => { $('offline').style.display = 'block'; $('conn').className = 'badge warn'; $('conntxt').textContent = 'Reconnecting'; };
+}
+connect();
+api('/api/sale/' + SKU).then((r) => r.ok && render(r.body));   // do not wait for the stream to show the first state
+
+// ---------------------------------------------------------------- reservation timer
+function stopTimers() { clearInterval(holdTimer); clearInterval(waitTimer); $('holdwrap').style.display = 'none'; }
+function reset(stageName = 'idle') { stopTimers(); rid = null; stage = stageName; $('summary').hidden = true; paint(); }
+
+function enterCart(id, expiresAt, note = '') {
+  stopTimers(); rid = id; stage = 'cart'; $('summary').hidden = true;
+  const total = sale && sale.holdSeconds ? sale.holdSeconds * 1000 : Math.max(1, expiresAt - now());
+  $('holdwrap').style.display = 'block';
+  const tick = () => {
+    const left = expiresAt - now();
+    if (left <= 0) { reset(); say('warn', 'Reservation expired.', 'The phone went to the next customer in line. You can try again if a unit is free.'); return; }
+    const bar = $('hold');
+    bar.style.width = Math.min(100, (left / total) * 100) + '%';
+    bar.className = left < 30000 ? 'low' : '';
+    say('ok', 'Phone reserved for you.', (note ? note + ' ' : '') + 'Complete payment within ' + mmss(left) + '.');
+  };
+  tick(); if (stage === 'cart') holdTimer = setInterval(tick, 1000);
+  paint();
+}
+
+function enterPaid(id, amount) {
+  reset('paid'); rid = id;
+  say('ok', 'Order confirmed.', 'Thank you! The phone is yours and this unit will never go back on sale.');
+  const rows = [['Item', 'Mobile Phone'], ['Amount paid', rupee(amount != null ? amount : sale ? sale.salePrice : 0)],
+    ['Reference', String(id || '').slice(0, 8).toUpperCase()], ['Status', 'Confirmed']];
+  $('summary').innerHTML = rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
+  $('summary').hidden = false; paint();
+}
+
+// Sold out and in line: ask "where am I?" until the server hands us a unit.
+function watchWaitlist() {
+  stopTimers(); stage = 'line'; paint();
+  const check = async () => {
+    const r = await api('/api/sale/' + SKU + '/me', { headers: hdr() });
+    if (!r.ok) return;                           // a hiccup: keep waiting, try again next second
+    const m = r.body;
+    if (m.state === 'WAITING') {
+      say('info', 'You are #' + m.position + ' of ' + m.waitlistSize + ' in line.', "If a customer doesn't pay in time, the phone is handed to you automatically. Keep this page open.");
+    } else if (m.state === 'HELD') {
+      clearInterval(waitTimer); enterCart(m.reservationId, m.expiresAt, 'Your turn! A phone was just released and handed to you.');
+    } else if (m.state === 'CONFIRMED') { clearInterval(waitTimer); enterPaid(m.reservationId); }
+    else {
+      reset();
+      if (sale && sale.status === 'SOLD_OUT') say('warn', 'All phones are sold.', 'The waiting line has closed because every unit has been bought. Thank you for waiting.');
+      else say('', '', 'You are no longer in line.');
+    }
+  };
+  check(); waitTimer = setInterval(check, 1000);
+}
+
+// Live push for THIS customer: "your turn" and "reservation expired" arrive without waiting for a poll.
+function listenForNews() {
+  if (news) news.close();
+  if (!idOk) return;
+  news = new EventSource('/api/me/events?user=' + encodeURIComponent(uid()));
+  news.addEventListener('PROMOTED', () => watchWaitlist());
+  news.addEventListener('LINE_CLOSED', () => { reset(); say('warn', 'All phones are sold.', 'The waiting line has closed because every unit has been bought. Thank you for waiting.'); });
+  news.addEventListener('HOLD_EXPIRED', () => { reset(); say('warn', 'Reservation expired.', 'The phone went to the next customer in line.'); });
+}
+
+// After a reload (or switching ids) pick up wherever this customer already is.
+async function restore() {
+  reset(); listenForNews();
+  if (!idOk) return;
+  const r = await api('/api/sale/' + SKU + '/me', { headers: hdr() });
+  if (!r.ok) return;
+  const m = r.body;
+  if (m.state === 'HELD') enterCart(m.reservationId, m.expiresAt, 'Welcome back.');
+  else if (m.state === 'CONFIRMED') enterPaid(m.reservationId);
+  else if (m.state === 'WAITING') watchWaitlist();
+  else showIdle();
+}
+
+// ---------------------------------------------------------------- actions
+function busy(on) { working = on; paint(); }
+
+$('cart').onclick = async () => {
+  busy(true);
+  const r = await api('/api/sale/' + SKU + '/cart', { method: 'POST', headers: { ...hdr(), 'Idempotency-Key': uuid() } });
+  busy(false);
+  const b = r.body;
+  if (r.status === 201 || r.status === 200) {
+    if (b.status === 'CONFIRMED') return enterPaid(b.reservationId);
+    enterCart(b.reservationId, b.expiresAt, b.alreadyReserved ? 'You already had a reservation; here it is.' : '');
+  } else if (r.status === 409) {
+    if (b.waitlisted) watchWaitlist();
+    else if (b.lineClosed) say('bad', 'Sold out.', 'Every phone has been bought, so there is nothing left to wait for.');
+    else say('bad', 'Sold out.', 'All units are gone and the waiting line is full. Please check back later.');
+  } else say(r.status === 0 || r.status === 503 ? 'bad' : 'warn', '', explain(r));
+};
+
+$('pay').onclick = async () => {
+  busy(true); say('info', 'Processing payment', 'Please wait a moment.');
+  const o = await api('/api/checkout/' + rid, { method: 'POST', headers: hdr() });
+  if (!o.ok) {
+    busy(false);
+    if (o.status === 410 || o.status === 409 || o.status === 404) { reset(); return say('warn', 'Reservation no longer valid.', 'It expired or was cancelled before payment started. No money was taken.'); }
+    return say('bad', 'Checkout failed.', explain(o));
+  }
+  // Demo only: this plays the payment gateway. A real gateway calls our signed webhook.
+  const p = await api('/api/dev/pay/' + o.body.paymentId, { method: 'POST', headers: hdr(), body: '{}' });
+  busy(false);
+  if (p.status === 404) return say('info', 'Gateway not configured.', 'This build has no simulated gateway. A real one would take the payment now.');
+  const out = p.body.outcome;
+  if (out === 'PAID') enterPaid(rid, o.body.amount);
+  else if (out === 'REFUNDED_LATE_PAYMENT') { reset(); say('warn', 'Payment refunded.', 'It arrived after your reservation expired, so the money was returned automatically.'); }
+  else say('warn', 'Payment result:', String(out || p.status));
+};
+
+$('cancel').onclick = async () => {
+  busy(true);
+  if (stage === 'line') {
+    await api('/api/sale/' + SKU + '/waitlist', { method: 'DELETE', headers: hdr() });
+    busy(false); reset(); return say('', 'You left the line.', 'You can join again at any time.');
+  }
+  const r = await api('/api/reservations/' + rid, { method: 'DELETE', headers: hdr() });
+  busy(false);
+  if (r.status === 409) return say('warn', 'Nothing to cancel.', 'This reservation is already paid or finished.');
+  reset(); say('', 'Cart cancelled.', 'The phone goes to the next customer in line.');
+};
+
+$('resetSale').onclick = async () => {
+  busy(true);
+  const r = await api('/api/dev/reset', { method: 'POST' });
+  busy(false);
+  if (!r.ok) return say('bad', 'Could not reset the sale.', explain(r));
+  reset(); customMsg = false;
+  const fresh = await api('/api/sale/' + SKU + '?_=' + Date.now());   // skip the edge's 1 s cache: show the true stock
+  if (fresh.ok) render(fresh.body);
+  say('ok', 'Sale reset.', 'All ' + ((sale && sale.total) || 10) + ' phones are back on sale and every cart is cleared.');
+  restore();
+};
+api('/api/config').then((c) => { if (c.ok && c.body.demoLogin) $('demoTools').hidden = false; });   // only where demo helpers exist
+
+// ---------------------------------------------------------------- customer id
+function commitId() {
+  const v = uid();
+  idOk = validId(v);
+  $('uid').setAttribute('aria-invalid', idOk ? 'false' : 'true');
+  $('uiderr').textContent = idOk ? '' : 'Use 1 to 64 letters, digits, "-" or "_".';
+  paint();
+  restore();
+}
+$('uid').addEventListener('change', commitId);
+$('uid').addEventListener('input', () => { const ok = validId(uid()); $('uiderr').textContent = ok || !uid() ? '' : 'Use 1 to 64 letters, digits, "-" or "_".'; });
+commitId();
+</script>
+</body>
+</html>

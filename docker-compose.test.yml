@@ -1,0 +1,15 @@
+# Throwaway REAL Redis + Postgres for the test suite (separate ports, data in RAM).
+#   docker compose -f docker-compose.test.yml -p flashtest up -d --wait
+#   REAL_INFRA=1 npm test
+#   docker compose -f docker-compose.test.yml -p flashtest down -v
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["6390:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 1s, timeout: 2s, retries: 20 }
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: flash, POSTGRES_PASSWORD: flash, POSTGRES_DB: flashtest }
+    ports: ["5440:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U flash"], interval: 1s, timeout: 2s, retries: 30 }

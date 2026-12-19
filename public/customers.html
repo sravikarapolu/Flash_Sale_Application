@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diwali Mega Sale | Customers</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <nav aria-label="Pages">
+    <a href="/" title="The customer's view of the sale">Shop</a>
+    <a class="on" href="/customers.html" aria-current="page" title="Watch several named customers compete">Customers</a>
+    <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+  </nav>
+</div></header>
+
+<main>
+  <h1 class="page-title">Customers compete for the phones</h1>
+  <p class="page-sub">Each card is a separate customer with their own cart. Click for them one at a time, or all at once, and watch the server decide. The ledger below shows the server's own records, read live from Redis.</p>
+
+  <div class="notice bad banner-err" id="offline" role="alert"><b>Cannot reach the server.</b> Showing the last known state. Retrying&hellip;</div>
+
+  <section class="card" aria-label="Controls">
+    <div class="stats" id="stats">
+      <div class="stat"><b id="stLeft">&ndash;</b><span>units left</span></div>
+      <div class="stat ok"><b id="stHeld">0</b><span>in a cart</span></div>
+      <div class="stat gold"><b id="stPaid">0</b><span>paid</span></div>
+      <div class="stat warn"><b id="stWait">0</b><span>waiting in line</span></div>
+      <div class="stat"><b id="stCust">0</b><span>customers here</span></div>
+    </div>
+    <div class="bar" style="margin-top:14px" role="progressbar" aria-label="Units remaining" id="barwrap"><div id="fill"></div></div>
+
+    <div class="toolbar">
+      <div class="grp"><small>Run the sale</small>
+        <div>
+          <button class="btn btn-primary" id="together" type="button" title="Every customer clicks in the same instant">All click together</button>
+          <button class="btn btn-outline" id="oneByOne" type="button" title="One customer every 450 ms, so you can follow the order">Click one by one</button>
+        </div>
+      </div>
+      <div class="grp"><small>Time</small>
+        <div><button class="btn btn-outline" id="expire" type="button" title="Pretend every unpaid cart ran out of time">Expire unpaid carts now</button></div>
+      </div>
+      <div class="grp"><small>Set up</small>
+        <div>
+          <button class="btn btn-outline" id="add" type="button">Add a customer</button>
+          <button class="btn btn-outline" id="reset" type="button" title="Back to full stock; everyone's cart is cleared">Reset sale</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">12 customers are competing for the phones. Press <b>All click together</b>, pay for a few, then press <b>Expire unpaid carts now</b> to watch the waiting line get served.</div>
+  </section>
+
+  <div class="people" id="cust" aria-label="Customers"></div>
+
+  <div class="grid-2" style="margin-top:20px">
+    <section class="card">
+      <h3>Server ledger</h3>
+      <p class="hint">What Redis currently holds, in order of arrival.</p>
+      <table class="tbl"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Time left</th></tr></thead><tbody id="ledger"></tbody></table>
+      <div class="empty" id="emptyL">No reservations yet.</div>
+    </section>
+    <section class="card">
+      <h3>Activity</h3>
+      <p class="hint">Every request, in the order the server answered it.</p>
+      <div class="log" id="log" aria-live="off"></div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">Node.js &middot; Redis (atomic Lua scripts) &middot; PostgreSQL &middot; first come, first served &middot; payment gateway simulated in this demo</footer>
+
+<script src="/common.js"></script>
+<script>
+const { $, rupee, esc, mmss, clock, api, fresh, SKU } = FS;
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+const NAMES = ['Asha','Ravi','Meera','Karan','Divya','Arjun','Sneha','Vikram','Pooja','Rohan','Nisha','Imran','Kavya','Sameer','Tara','Dev'];
+const MAX_CUSTOMERS = 40;
+let customers = [], holders = [], waitlist = [], sale = null, seq = 0, running = false, failures = 0;
+
+const log = (t) => { const l = $('log'); l.textContent += clock() + '  ' + t + '\n'; l.scrollTop = l.scrollHeight; };
+const hdr = (c) => ({ 'x-user-id': c.id, 'Content-Type': 'application/json' });
+const nameOf = (id) => (customers.find((c) => c.id === id) || {}).name || id;
+function ensure(n) {
+  while (customers.length < Math.min(n, MAX_CUSTOMERS)) {
+    const i = customers.length, base = NAMES[i % NAMES.length], rep = Math.floor(i / NAMES.length);
+    customers.push({ id: 'cust-' + base.toLowerCase() + (rep ? rep + 1 : ''), name: base + (rep ? ' ' + (rep + 1) : ''), out: false });
+  }
+}
+ensure(12);
+
+const mine = (c) => { const r = holders.filter((h) => h.userId === c.id); return r[r.length - 1]; };
+const active = (c) => { const m = mine(c); return !!m && (m.status === 'HELD' || m.status === 'CONFIRMED'); };
+
+// ---------------------------------------------------------------- server truth
+async function pull() {
+  if (document.hidden) return;
+  const [s, h] = await Promise.all([api(fresh('/api/sale/' + SKU)), api('/api/dev/holders')]);
+  if (!s.ok || !h.ok) { failures++; if (failures >= 2) $('offline').style.display = 'block'; return; }
+  failures = 0; $('offline').style.display = 'none';
+  sale = s.body; holders = h.body.reservations; waitlist = h.body.waitlist;
+  const total = sale.total || 10;
+  $('stLeft').textContent = sale.stock + ' / ' + total;
+  $('stHeld').textContent = holders.filter((x) => x.status === 'HELD').length;
+  $('stPaid').textContent = holders.filter((x) => x.status === 'CONFIRMED').length;
+  $('stWait').textContent = waitlist.length;
+  $('stCust').textContent = customers.length;
+  $('fill').style.width = Math.max(0, sale.stock / total * 100) + '%';
+  $('fill').className = sale.stock === 0 ? 'none' : sale.stock <= Math.ceil(total * 0.3) ? 'low' : '';
+  renderLedger(); renderCards();
+}
+setInterval(pull, 800);
+document.addEventListener('visibilitychange', pull);
+
+function renderLedger() {
+  const cls = { HELD: 'ok', CONFIRMED: 'gold', EXPIRED: '', CANCELLED: '' };
+  const label = { HELD: 'In cart', CONFIRMED: 'Paid', EXPIRED: 'Expired', CANCELLED: 'Cancelled' };
+  const rows = holders.map((h, i) => {
+    const left = h.status === 'HELD' ? mmss(h.expiresAt - Date.now()) : '\u2013';
+    return '<tr><td>' + (i + 1) + '</td><td>' + esc(nameOf(h.userId)) + '</td><td><span class="badge ' + (cls[h.status] || '') + '">' + esc(label[h.status] || h.status) + '</span></td><td>' + left + '</td></tr>';
+  });
+  const waiting = waitlist.map((id, i) => '<tr><td>\u2013</td><td>' + esc(nameOf(id)) + '</td><td><span class="badge info">Line #' + (i + 1) + '</span></td><td>next free unit</td></tr>');
+  $('ledger').innerHTML = rows.concat(waiting).join('');
+  $('emptyL').style.display = rows.length + waiting.length ? 'none' : 'block';
+}
+
+// [css class, badge class, badge text, description]
+function stateOf(c) {
+  const h = mine(c);
+  if (h && h.status === 'CONFIRMED') return ['paid', 'gold', 'Paid', 'Order confirmed. This unit is theirs for good.'];
+  if (h && h.status === 'HELD') return ['held', 'ok', 'In cart', 'Reserved. Pays within ' + mmss(h.expiresAt - Date.now()) + ' or the unit moves on.'];
+  const wi = waitlist.indexOf(c.id);
+  if (wi >= 0) return ['wait', 'info', 'Line #' + (wi + 1), 'Sold out, but in line. Gets the next free unit automatically.'];
+  if (h && h.status === 'EXPIRED') return ['gone', '', 'Expired', "Didn't pay in time. The unit was released."];
+  if (h && h.status === 'CANCELLED') return ['gone', '', 'Cancelled', 'Gave the phone back.'];
+  if (c.queued) return ['out', 'bad', 'Sold out', 'Was in line, but every unit was bought, so the line closed.'];
+  if (c.out) return ['out', 'bad', 'Sold out', 'The server said no and there is no place in line.'];
+  return ['', '', 'Not clicked', 'Has not pressed Add to cart yet.'];
+}
+function renderCards() {
+  $('cust').innerHTML = customers.map((c, i) => {
+    const [cls, badge, text, desc] = stateOf(c);
+    const held = cls === 'held';
+    const dis = (cond) => (cond || running ? 'disabled' : '');
+    return '<div class="person ' + cls + '"><div class="head"><span class="av" aria-hidden="true">' + esc(c.name[0]) + '</span>' +
+      '<span class="nm">' + esc(c.name) + '</span><span class="badge ' + badge + '">' + esc(text) + '</span></div>' +
+      '<div class="txt">' + esc(desc) + '</div>' +
+      '<div class="row">' +
+      '<button class="btn btn-primary" data-a="add" data-i="' + i + '" ' + dis(cls === 'paid' || held) + '>Add to cart</button>' +
+      '<button class="btn btn-success" data-a="pay" data-i="' + i + '" ' + dis(!held) + '>Pay</button>' +
+      '<button class="btn btn-outline" data-a="cancel" data-i="' + i + '" ' + dis(!held) + '>Cancel</button>' +
+      '</div></div>';
+  }).join('');
+}
+$('cust').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  const c = customers[Number(b.dataset.i)];
+  ({ add: addToCart, pay, cancel })[b.dataset.a](c);
+};
+
+// ---------------------------------------------------------------- customer actions
+async function addToCart(c) {
+  const t = performance.now(), n = ++seq;
+  const r = await api('/api/sale/' + SKU + '/cart', { method: 'POST', headers: { ...hdr(c), 'Idempotency-Key': uuid() } });
+  const ms = Math.round(performance.now() - t), b = r.body;
+  if (r.status === 201) { c.out = false; c.queued = false; log('#' + n + ' ' + c.name + ': got a phone (' + ms + ' ms)'); }
+  else if (r.status === 200) log('#' + n + ' ' + c.name + ': already holds one, same reservation returned');
+  else if (r.status === 409) { c.out = !b.waitlisted; c.queued = !!b.waitlisted; log('#' + n + ' ' + c.name + ': sold out (' + ms + ' ms)' + (b.waitlisted ? ', joined the line at #' + b.waitlistPosition : b.lineClosed ? ', everything is sold, no line' : ', the line is full')); }
+  else if (r.status === 429) log('#' + n + ' ' + c.name + ': throttled, too many requests from this machine');
+  else if (r.status === 0) log('#' + n + ' ' + c.name + ': could not reach the server');
+  else log('#' + n + ' ' + c.name + ': error ' + (b.error || r.status));
+  await pull();
+}
+async function pay(c) {
+  const h = mine(c); if (!h) return;
+  const o = await api('/api/checkout/' + h.id, { method: 'POST', headers: hdr(c) });
+  if (!o.ok || !o.body.paymentId) { log(c.name + ': checkout failed (' + (o.body.error || o.status) + ')'); return pull(); }
+  const p = await api('/api/dev/pay/' + o.body.paymentId, { method: 'POST', headers: hdr(c), body: '{}' });
+  log(c.name + ': paid ' + rupee(o.body.amount) + ' \u2192 ' + (p.body.outcome || p.status)); await pull();
+}
+async function cancel(c) {
+  const h = mine(c); if (!h) return;
+  const r = await api('/api/reservations/' + h.id, { method: 'DELETE', headers: hdr(c) });
+  log(c.name + ': ' + (r.ok ? 'cancelled the cart; the unit moved on' : 'could not cancel (' + (r.body.error || r.status) + ')')); await pull();
+}
+
+// ---------------------------------------------------------------- group actions
+function setRunning(on) {
+  running = on;
+  ['together', 'oneByOne', 'expire', 'add', 'reset'].forEach((id) => { $(id).disabled = on; });
+  renderCards();
+}
+function verdict(before) {
+  const got = customers.filter(active).length;   // only the customers on this page
+  const v = $('verdict'); v.className = 'notice ok';
+  v.innerHTML = '<b>' + customers.length + ' customers, ' + before + ' unit(s) available at the start.</b> ' + got + ' hold one, ' +
+    customers.filter((c) => c.out).length + ' were told sold out with no place in line, and the rest are waiting. Never more than the stock.';
+}
+async function unitsNow() { const s = await api(fresh('/api/sale/' + SKU)); return s.ok ? s.body.stock : 0; }
+
+$('together').onclick = async () => {
+  setRunning(true);
+  const before = await unitsNow();
+  log('--- ' + customers.length + ' customers click at the same moment (' + before + ' unit(s) left) ---');
+  await Promise.all(customers.filter((c) => !active(c)).map(addToCart));
+  await pull(); verdict(before); setRunning(false);
+};
+$('oneByOne').onclick = async () => {
+  setRunning(true);
+  const before = await unitsNow();
+  log('--- customers click one by one, 450 ms apart (' + before + ' unit(s) left) ---');
+  for (const c of customers) { if (active(c)) continue; await addToCart(c); await new Promise((r) => setTimeout(r, 450)); }
+  verdict(before); setRunning(false);
+};
+$('expire').onclick = async () => {
+  setRunning(true);
+  const r = await api('/api/dev/expire', { method: 'POST' });
+  if (!r.ok) { setRunning(false); return log('could not expire carts (' + (r.body.error || r.status) + ')'); }
+  const { released, promoted } = r.body;
+  log('--- time ran out on ' + released + ' unpaid cart(s): ' + promoted + ' unit(s) went straight to the line, ' + (released - promoted) + ' returned to stock ---');
+  await pull(); setRunning(false);
+  const v = $('verdict'); v.className = 'notice warn';
+  v.innerHTML = '<b>' + released + ' unpaid cart(s) expired.</b> ' + promoted + ' waiting customer(s) were handed a unit automatically, first in line first. Their cards turn green.';
+};
+$('add').onclick = () => {
+  if (customers.length >= MAX_CUSTOMERS) return log('This page supports up to ' + MAX_CUSTOMERS + ' customers. Use the Stampede test for more.');
+  ensure(customers.length + 1); pull();
+};
+$('reset').onclick = async () => {
+  setRunning(true);
+  const r = await api('/api/dev/reset', { method: 'POST' });
+  if (!r.ok) { setRunning(false); return log('could not reset (' + (r.body.error || r.status) + ')'); }
+  customers.forEach((c) => { c.out = false; c.queued = false; }); seq = 0; $('log').textContent = ''; holders = []; waitlist = [];
+  const v = $('verdict'); v.className = 'notice'; v.innerHTML = '<b>Sale reset.</b> Full stock, and nobody has a cart.';
+  await pull(); setRunning(false);
+};
+renderCards(); pull();
+</script>
+</body>
+</html>

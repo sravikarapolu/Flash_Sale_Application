@@ -1,0 +1,39 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  unit:                       # in-memory Redis/Postgres fakes: fast, no services needed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  real-infra:                 # the SAME tests against real Redis (real Lua + TIME) and real Postgres
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/test-real.js
+
+  deploy-config:              # catch broken edge / Kubernetes / compose config before it ships
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: edge (OpenResty) config is valid
+        run: |
+          docker run --rm \
+            -v "$PWD/edge/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro" \
+            -v "$PWD/edge/limits.conf:/etc/edge/limits.conf:ro" \
+            -v "$PWD/edge/upstream.docker.conf:/etc/edge/upstream.conf:ro" \
+            openresty/openresty:alpine openresty -t
+      - name: Kubernetes manifests render
+        run: kubectl kustomize k8s/ --load-restrictor LoadRestrictionsNone > /dev/null
+      - name: compose file is valid
+        run: docker compose config -q
+      - name: image builds
+        run: docker build -t flashsale:ci .

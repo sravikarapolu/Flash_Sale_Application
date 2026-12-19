@@ -1,0 +1,49 @@
+# Stateless API replicas. Pre-scale BEFORE the sale (minReplicas); the HPA adds more under load.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: flashsale }
+spec:
+  replicas: 6
+  selector: { matchLabels: { app: api } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 50% } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      containers:
+        - name: api
+          image: flashsale:latest        # build with the Dockerfile and push to your registry
+          ports: [{ containerPort: 3000 }]
+          env: [{ name: ROLE, value: api }]
+          envFrom:
+            - configMapRef: { name: flashsale-config }
+            - secretRef: { name: flashsale-secrets }
+          readinessProbe: { httpGet: { path: /health, port: 3000 }, periodSeconds: 3 }
+          livenessProbe: { httpGet: { path: /health, port: 3000 }, periodSeconds: 10, failureThreshold: 6 }
+          resources: { requests: { cpu: "1", memory: 256Mi }, limits: { cpu: "2", memory: 512Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api, namespace: flashsale }
+spec:
+  selector: { app: api }
+  ports: [{ port: 3000, targetPort: 3000 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: api, namespace: flashsale }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }
+  minReplicas: 6
+  maxReplicas: 60
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+  behavior:
+    scaleUp: { stabilizationWindowSeconds: 0, policies: [{ type: Percent, value: 100, periodSeconds: 15 }] }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: api, namespace: flashsale }
+spec:
+  minAvailable: 4
+  selector: { matchLabels: { app: api } }
