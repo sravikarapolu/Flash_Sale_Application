@@ -1,0 +1,51 @@
+# One-click deployment on Render (https://render.com): New > Blueprint > pick this repo.
+# Creates: the web app (API + background worker in one process), Postgres, and Redis.
+#
+# Demo settings (read before putting this in front of real customers):
+#   * ALLOW_DEMO_HEADER / ENABLE_DEV_ROUTES are ON so the Customers and Stampede pages work.
+#     They let anyone act as any customer and reset the sale. Turn both off for a real launch.
+#   * The payment gateway is the built-in simulator (PAYMENT_PROVIDER=mock).
+services:
+  - type: web
+    name: flash-sale
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ROLE
+        value: all                      # API + hold-expiry sweeper + queue worker in one process
+      - key: QUEUE_MODE
+        value: bullmq
+      - key: ALLOW_DEMO_HEADER
+        value: "true"
+      - key: ENABLE_DEV_ROUTES
+        value: "true"
+      - key: RATE_LIMIT_PER_IP
+        value: "5000"                   # a reviewer running the 1,000-customer Stampede from one browser
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flash-sale-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: flash-sale-redis
+          property: connectionString
+
+  - type: keyvalue                      # Redis
+    name: flash-sale-redis
+    plan: free
+    maxmemoryPolicy: noeviction         # this Redis holds live stock: never evict keys
+    ipAllowList: []                     # reachable only from inside Render
+
+databases:
+  - name: flash-sale-db
+    plan: free
+    databaseName: flashsale
+    user: flash

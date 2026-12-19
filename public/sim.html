@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diwali Mega Sale | Stampede test</title>
+<title>Carelon Marketplace | Stampede test</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top"><div class="top-in">
-  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
   <nav aria-label="Pages">
     <a href="/" title="The customer's view of the sale">Shop</a>
     <a href="/customers.html" title="Watch several named customers compete">Customers</a>
-    <a class="on" href="/sim.html" aria-current="page" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+    <a class="on" aria-current="page" href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
   </nav>
 </div></header>
 
-<main>
+<main id="main" tabindex="-1">
   <h1 class="page-title">Stampede test</h1>
   <p class="page-sub">Release a crowd of virtual customers at the same moment and check the result: exactly as many winners as there are units, never more, and everyone else told clearly.</p>
 
@@ -24,7 +25,7 @@
 
   <div class="grid-side">
     <section class="card" aria-label="Controls">
-      <div class="stats" id="stats" style="grid-template-columns:repeat(2,1fr)">
+      <div class="stats" id="stats">
         <div class="stat"><b id="sStock">&ndash;</b><span>units left (server)</span></div>
         <div class="stat"><b id="sTotal">&ndash;</b><span>units in total</span></div>
         <div class="stat ok"><b id="sWin">0</b><span>got a phone</span></div>
@@ -32,7 +33,7 @@
         <div class="stat bad"><b id="sLose">0</b><span>sold out</span></div>
         <div class="stat warn"><b id="sThr">0</b><span>throttled</span></div>
       </div>
-      <p style="margin:10px 0 0;color:var(--muted);font-size:12.5px">Race time: <b id="sMs" style="color:var(--ink)">&ndash;</b> ms for the whole crowd</p>
+      <p style="margin:10px 0 0;color:var(--muted);font-size:13px">Race time: <b id="sMs" style="color:var(--ink)">&ndash;</b> ms for the whole crowd</p>
 
       <div class="divider"></div>
       <label class="f" for="n">Number of customers (1&ndash;1000)</label>
@@ -46,10 +47,11 @@
         <button class="btn btn-outline" id="expire" type="button" title="Pretend every unpaid cart ran out of time">Expire unpaid carts</button>
         <button class="btn btn-outline" id="reset" type="button" title="Back to full stock">Reset sale</button>
       </div>
-      <p style="margin:14px 0 0;color:var(--muted);font-size:12.5px"><b>Tip.</b> After the race, press <b>Winners cancel</b> or <b>Expire unpaid carts</b>. The freed units go to the customers in line, first in line first.</p>
+      <p style="margin:14px 0 0;color:var(--muted);font-size:13px"><b>Tip.</b> After the race, press <b>Winners cancel</b> or <b>Expire unpaid carts</b>. The freed units go to the customers in line, first in line first.</p>
     </section>
 
     <section class="card" aria-label="Results">
+      <div class="notice" id="verdict" style="margin-bottom:16px" role="status" aria-live="polite">Waiting for the first race.</div>
       <div class="legend" aria-label="Legend">
         <span><i style="background:#fbf8f2"></i>waiting to click</span>
         <span><i style="background:var(--ok-bg)"></i>got a phone</span>
@@ -60,9 +62,8 @@
         <span><i style="background:#eceef2"></i>returned</span>
       </div>
       <div class="tiles" id="users" aria-label="Virtual customers"><div class="empty">Press <b>Release all at once</b> to start.</div></div>
-      <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">Waiting for the first race.</div>
       <div class="log" id="log" style="margin-top:14px;max-height:170px" aria-live="off"></div>
-      <p style="margin:12px 0 0;color:var(--muted);font-size:12.5px">A browser sends only about six requests at a time to one host. For a truly simultaneous blast, run <code>node scripts/race.js 20 http://localhost:8080</code>. The result is identical, because Redis decides one request at a time.</p>
+      <p style="margin:12px 0 0;color:var(--muted);font-size:13px">A browser sends only about six requests at a time to one host. For a truly simultaneous blast, run <code>node scripts/race.js 20 http://localhost:8080</code>. The result is identical, because Redis decides one request at a time.</p>
     </section>
   </div>
 </main>
@@ -78,7 +79,11 @@ let users = [], runId = 0, failures = 0, lastSale = null;
 
 const log = (t) => { const l = $('log'); l.textContent += clock() + '  ' + t + '\n'; l.scrollTop = l.scrollHeight; };
 const hdr = (u) => ({ 'x-user-id': u.id, 'Content-Type': 'application/json' });
-const verdict = (kind, html) => { const v = $('verdict'); v.className = 'notice ' + kind; v.innerHTML = html; };
+const verdict = (kind, html) => {
+  const v = $('verdict'); v.className = 'notice ' + kind; v.innerHTML = html;
+  const r = v.getBoundingClientRect();   // the proof must be on screen: scroll to it only if it is not already fully visible
+  if (r.top < 0 || r.bottom > innerHeight) $('verdict').scrollIntoView({ block: 'center' });
+};
 
 async function refreshStock() {
   const r = await api(fresh('/api/sale/' + SKU));

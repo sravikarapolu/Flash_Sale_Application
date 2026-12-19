@@ -3,62 +3,108 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diwali Mega Sale | Shop</title>
+<title>Carelon Marketplace | Shop</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top"><div class="top-in">
-  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
   <nav aria-label="Pages">
-    <a class="on" href="/" aria-current="page" title="The customer's view of the sale">Shop</a>
+    <a class="on" aria-current="page" href="/" title="The customer's view of the sale">Shop</a>
     <a href="/customers.html" title="Watch several named customers compete">Customers</a>
     <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
   </nav>
 </div></header>
 
-<main>
-  <h1 class="page-title">Mobile phone flash sale</h1>
-  <p class="page-sub">Ten units, one per customer, sold first come, first served. If someone doesn't pay in time, their unit passes to the next customer in line.</p>
+<main id="main" tabindex="-1">
+  <section class="flash-banner" aria-label="Flash sale">
+    <div>
+      <span class="fb-kicker">Diwali Flash Sale</span>
+      <h1>Mobile phone flash sale</h1>
+      <p>Ten units, one per customer, sold first come, first served. Miss the payment deadline and your unit passes to the next customer in line.</p>
+    </div>
+    <div class="fb-side">
+      <div class="fb-units"><b id="mLeft">&ndash;</b><span>phones left</span></div>
+      <div class="notice info" id="cd" style="display:none;margin:12px 0 0" role="timer">
+        <b>Sale opens in <span id="cdt" style="font-variant-numeric:tabular-nums">--:--:--</span></b>
+      </div>
+    </div>
+  </section>
 
   <div class="notice bad banner-err" id="offline" role="alert"><b>Connection lost.</b> Live stock is paused. Reconnecting&hellip;</div>
 
-  <div class="grid-shop">
-    <!-- product -->
-    <section class="card" aria-labelledby="ptitle">
-      <div class="product">
-        <div class="art" aria-hidden="true">
-          <svg width="64" height="112" viewBox="0 0 64 112" fill="none">
-            <rect x="2" y="2" width="60" height="108" rx="12" fill="#1c1f2a"/>
-            <rect x="7" y="12" width="50" height="88" rx="5" fill="#f5ebcc"/>
-            <rect x="22" y="5" width="20" height="3.5" rx="1.75" fill="#3a3f4f"/>
-            <circle cx="32" cy="56" r="14" fill="#6e1230"/><rect x="29" y="44" width="6" height="24" rx="3" fill="#b58a1b" transform="rotate(45 32 56)"/>
-          </svg>
-        </div>
-        <div>
-          <span class="badge" id="pill"><i></i><span id="pilltxt">Loading</span></span>
-          <h2 id="ptitle">Mobile Phone</h2>
-          <div class="price"><b id="price">&nbsp;</b><s id="old"></s><span class="off" id="disc"></span></div>
-        </div>
-      </div>
-
-      <div class="meta">
-        <div><b id="mLeft">&ndash;</b><span>units left</span></div>
-        <div><b>1 per customer</b><span>purchase limit</span></div>
-        <div><b id="mHold">&ndash;</b><span>to pay once reserved</span></div>
-      </div>
-
-      <div class="notice info" id="cd" style="display:none;margin-top:18px" role="timer">
-        <b>Sale opens in <span id="cdt" style="font-variant-numeric:tabular-nums">--:--:--</span></b>
-      </div>
-
+  <h2 class="sr">Featured products</h2>
+  <div class="pgrid">
+    <article class="pcard live" id="phoneCard" aria-labelledby="ptitle">
+      <span class="ribbon">Flash deal</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><rect x="26" y="4" width="32" height="76" rx="8" fill="#1c1f2a"/><rect x="29" y="12" width="26" height="58" rx="3" fill="#f5ebcc"/><circle cx="42" cy="41" r="9" fill="#6e1230"/><rect x="40" y="33" width="4" height="16" rx="2" fill="#b58a1b" transform="rotate(45 42 41)"/></svg></div>
+      <span class="badge" id="pill"><i></i><span id="pilltxt">Loading</span></span>
+      <h3 id="ptitle">Mobile Phone</h3><p class="psub">5G &middot; 128 GB &middot; Diwali edition</p>
+      <div class="rating" aria-label="Rated 4.6 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;</span> <b>4.6</b> <span>(8,940)</span></div>
+      <div class="pprice"><b id="price">&nbsp;</b><s id="old"></s><span class="off" id="disc"></span></div>
       <div class="stockline"><b id="stock">&nbsp;</b><span id="stockhint"></span></div>
       <div class="bar" role="progressbar" aria-label="Units remaining" aria-valuemin="0" aria-valuemax="10" id="barwrap"><div id="fill"></div></div>
-      <p class="hint" style="margin:10px 0 0;color:var(--muted);font-size:12.5px"><span class="badge" id="conn" style="padding:1px 8px"><i></i><span id="conntxt">Connecting</span></span> &nbsp;Stock updates live from the server.</p>
-    </section>
+      <p class="psub" style="margin:8px 0 12px"><b id="mHold">&ndash;</b> to pay once reserved &middot; 1 per customer</p>
+      <div class="sr" id="announce" aria-live="polite"></div>
+      <p class="cardnote" id="cardNote" hidden></p>
+      <div class="timer" id="holdwrap" style="display:none" aria-hidden="true"><div id="hold"></div></div>
+      <div class="card-actions">
+        <button class="btn btn-primary btn-lg btn-block" id="cart" type="button">Add to cart</button>
+      </div>
+      <p class="psub" style="margin:10px 0 0"><span class="badge" id="conn" style="padding:1px 8px"><i></i><span id="conntxt">Connecting</span></span> &nbsp;Live from the server.</p>
+    </article>
+
+    <article class="pcard soon" aria-label="Smart LED TV">
+      <span class="ribbon soon-r">Coming soon</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><rect x="6" y="14" width="72" height="46" rx="4" fill="#1c1f2a"/><rect x="10" y="18" width="64" height="38" rx="2" fill="#f5ebcc"/><path d="M10 50l16-14 12 10 14-16 22 20v6H10z" fill="#6e1230" opacity=".85"/><rect x="34" y="62" width="16" height="4" fill="#1c1f2a"/><rect x="26" y="66" width="32" height="4" rx="2" fill="#b58a1b"/></svg></div>
+      <h3>Smart LED TV</h3><p class="psub">43 inch &middot; 4K Ultra HD</p>
+      <div class="rating" aria-label="Rated 4.4 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <b>4.4</b> <span>(2,310)</span></div>
+      <div class="pprice"><b>&#8377;24,999</b><s>&#8377;39,999</s><span class="off">37% OFF</span></div>
+      <button class="btn btn-outline notify" type="button">Notify me</button>
+    </article>
+
+    <article class="pcard soon" aria-label="Split AC">
+      <span class="ribbon soon-r">Coming soon</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><rect x="6" y="16" width="72" height="26" rx="6" fill="#f5ebcc" stroke="#1c1f2a" stroke-width="3"/><rect x="12" y="32" width="60" height="4" rx="2" fill="#6e1230"/><circle cx="66" cy="24" r="3" fill="#b58a1b"/><path d="M20 50c0 6-4 6-4 12M42 50c0 6-4 6-4 12M64 50c0 6-4 6-4 12" stroke="#b58a1b" stroke-width="3" stroke-linecap="round"/></svg></div>
+      <h3>Split AC</h3><p class="psub">1.5 Ton &middot; 5 Star inverter</p>
+      <div class="rating" aria-label="Rated 4.3 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <b>4.3</b> <span>(1,874)</span></div>
+      <div class="pprice"><b>&#8377;34,990</b><s>&#8377;52,000</s><span class="off">33% OFF</span></div>
+      <button class="btn btn-outline notify" type="button">Notify me</button>
+    </article>
+
+    <article class="pcard soon" aria-label="Refrigerator">
+      <span class="ribbon soon-r">Coming soon</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><rect x="22" y="4" width="40" height="76" rx="6" fill="#f5ebcc" stroke="#1c1f2a" stroke-width="3"/><path d="M22 30h40" stroke="#1c1f2a" stroke-width="3"/><rect x="28" y="12" width="3" height="12" rx="1.5" fill="#6e1230"/><rect x="28" y="38" width="3" height="20" rx="1.5" fill="#6e1230"/></svg></div>
+      <h3>Refrigerator</h3><p class="psub">260 L &middot; double door</p>
+      <div class="rating" aria-label="Rated 4.2 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <b>4.2</b> <span>(3,402)</span></div>
+      <div class="pprice"><b>&#8377;22,490</b><s>&#8377;31,990</s><span class="off">30% OFF</span></div>
+      <button class="btn btn-outline notify" type="button">Notify me</button>
+    </article>
+
+    <article class="pcard soon" aria-label="Washing Machine">
+      <span class="ribbon soon-r">Coming soon</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><rect x="12" y="4" width="60" height="76" rx="6" fill="#f5ebcc" stroke="#1c1f2a" stroke-width="3"/><circle cx="42" cy="48" r="20" fill="#1c1f2a"/><circle cx="42" cy="48" r="14" fill="#6e1230" opacity=".9"/><path d="M34 48c4-6 12-6 16 0" stroke="#f5ebcc" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="14" r="3" fill="#b58a1b"/><rect x="34" y="11" width="26" height="6" rx="3" fill="#1c1f2a"/></svg></div>
+      <h3>Washing Machine</h3><p class="psub">7 kg &middot; front load</p>
+      <div class="rating" aria-label="Rated 4.5 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <b>4.5</b> <span>(2,096)</span></div>
+      <div class="pprice"><b>&#8377;19,990</b><s>&#8377;29,990</s><span class="off">33% OFF</span></div>
+      <button class="btn btn-outline notify" type="button">Notify me</button>
+    </article>
+
+    <article class="pcard soon" aria-label="Air Fryer">
+      <span class="ribbon soon-r">Coming soon</span>
+      <div class="pimg"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" aria-hidden="true"><path d="M16 30h52l-4 40a8 8 0 0 1-8 7H28a8 8 0 0 1-8-7z" fill="#1c1f2a"/><rect x="12" y="20" width="60" height="14" rx="7" fill="#6e1230"/><rect x="34" y="12" width="16" height="6" rx="3" fill="#b58a1b"/><circle cx="42" cy="54" r="10" fill="#f5ebcc"/></svg></div>
+      <h3>Air Fryer</h3><p class="psub">4.5 L &middot; digital</p>
+      <div class="rating" aria-label="Rated 4.4 out of 5"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <b>4.4</b> <span>(5,781)</span></div>
+      <div class="pprice"><b>&#8377;4,499</b><s>&#8377;8,999</s><span class="off">50% OFF</span></div>
+      <button class="btn btn-outline notify" type="button">Notify me</button>
+    </article>
+  </div>
+  <p class="sample-note">Sample prices and ratings are shown for the five appliances and for the phone's rating. Only the phone's price and stock are real, and only the phone can be bought in this demo.</p>
 
     <!-- your order -->
-    <section class="card" aria-labelledby="otitle">
-      <h3 id="otitle">Your order</h3>
+  <section class="card order-panel" id="orderPanel" aria-labelledby="otitle">
+      <h2 id="otitle">Your order and payment</h2>
       <p class="hint">Pick any customer id. Open this page in another tab with a different id to compete against yourself.</p>
 
       <label class="f" for="uid">Customer id</label>
@@ -71,23 +117,26 @@
         <li id="s3">Confirmed</li>
       </ol>
 
-      <div class="notice" id="msg" role="status" aria-live="polite">Ready when you are. Press <b>Add to cart</b> to reserve a phone.</div>
-      <div class="timer" id="holdwrap" style="display:none" aria-hidden="true"><div id="hold"></div></div>
+      <div class="notice" id="msg" tabindex="-1">Ready when you are. Press <b>Add to cart</b> on the phone above to reserve it.</div>
+
+      <div id="payBox" hidden>
+        <dl class="order">
+          <dt>Item</dt><dd>Mobile Phone</dd>
+          <dt>Amount due</dt><dd id="dueAmt">&ndash;</dd>
+          <dt>Pay within</dt><dd id="dueLeft">&ndash;</dd>
+        </dl>
+        <button class="btn btn-success btn-lg btn-block" id="pay" type="button" style="margin-top:16px">Confirm payment</button>
+      </div>
+      <div class="btns" style="margin-top:10px"><button class="btn btn-outline btn-block" id="cancel" type="button" hidden>Cancel cart</button></div>
 
       <dl class="order" id="summary" hidden></dl>
 
-      <div class="btns" style="margin-top:18px">
-        <button class="btn btn-primary btn-lg btn-block" id="cart" type="button">Add to cart</button>
-        <button class="btn btn-success" id="pay" type="button" disabled>Pay now</button>
-        <button class="btn btn-outline" id="cancel" type="button" disabled>Cancel</button>
-      </div>
-      <p style="margin:14px 0 0;color:var(--muted);font-size:12.5px">Demo note: the payment gateway is simulated. A real gateway would call our signed webhook after you pay.</p>
+      <p style="margin:14px 0 0;color:var(--muted);font-size:13px">Demo note: the payment gateway is simulated. A real gateway would call our signed webhook after you pay.</p>
       <div id="demoTools" hidden style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-2);display:flex;align-items:center;gap:12px;flex-wrap:wrap">
         <button class="btn btn-outline btn-sm" id="resetSale" type="button">Reset demo sale</button>
-        <span style="color:var(--muted);font-size:12.5px">Demo only. Puts every phone back on sale and clears all carts, so you can run it again.</span>
+        <span style="color:var(--muted);font-size:13px">Demo only. Puts every phone back on sale and clears all carts, so you can run it again.</span>
       </div>
-    </section>
-  </div>
+  </section>
 
   <div class="how">
     <div><b>1. Reserve</b><span>One atomic step in Redis checks the stock and takes a unit, so two customers can never get the same phone.</span></div>
@@ -105,7 +154,7 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' +
 
 let sale = null, skew = 0;                       // skew: server clock minus ours; the sale runs on the SERVER's clock
 let stage = 'idle';                              // idle | line | cart | paid
-let rid = null, holdTimer = null, waitTimer = null, news = null, working = false, idOk = true;
+let rid = null, holdTimer = null, waitTimer = null, news = null, working = false, idOk = true, lastPos = null;
 const now = () => Date.now() + skew;
 const uid = () => $('uid').value.trim();
 const hdr = () => ({ 'x-user-id': uid(), 'Content-Type': 'application/json' });
@@ -120,8 +169,16 @@ function paintMsg(kind, title, text) {
   if (m.dataset.k === kind && m.innerHTML === html) return;
   m.className = 'notice ' + kind; m.dataset.k = kind; m.innerHTML = html;
 }
-function say(kind, title, text = '') { customMsg = true; paintMsg(kind, title, text); }
-
+// The sentence inside #msg ticks every second, so it is NOT a live region. Only meaningful moments are announced.
+function announce(t) { const a = $('announce'); a.textContent = ''; setTimeout(() => { a.textContent = t; }, 60); }
+function say(kind, title, text = '', quiet = false) { customMsg = true; paintMsg(kind, title, text); if (!quiet) announce((title ? title + ' ' : '') + text); }
+// When the button the customer just pressed disappears or is disabled, keyboard focus lands on the status message instead of <body>.
+function setNote(kind, text) {
+  const n = $('cardNote');
+  if (!text) { n.hidden = true; return; }
+  n.hidden = false; n.className = 'cardnote' + (kind ? ' ' + kind : ''); n.textContent = text;
+}
+function keepFocus() { const a = document.activeElement; if (!a || a === document.body || a.disabled || a.hidden) $('msg').focus({ preventScroll: true }); }
 // The resting message tells the truth about the sale instead of always inviting a click.
 function showIdle() {
   customMsg = false;
@@ -138,7 +195,7 @@ function paint() {
   const open = st === 'LIVE' || st === 'SOLD_OUT';
   const cartBtn = $('cart');
   let label = 'Add to cart', disabled = working || !idOk;
-  if (stage === 'cart') { label = 'In your cart'; disabled = true; }
+  if (stage === 'cart') { label = 'Pay now'; disabled = working; }
   else if (stage === 'paid') { label = 'Purchased'; disabled = true; }
   else if (stage === 'line') { label = 'Waiting in line'; disabled = true; }
   else if (st === 'UPCOMING') { label = 'Sale not started'; disabled = true; }
@@ -147,10 +204,10 @@ function paint() {
   else if (st === 'SOLD_OUT') label = 'Join the waiting line';
   if (!open && stage === 'idle') disabled = true;
   cartBtn.disabled = disabled;
+  cartBtn.className = 'btn btn-lg btn-block ' + (stage === 'cart' ? 'btn-success' : 'btn-primary');   // Add to cart turns into Pay now
   cartBtn.innerHTML = (working && stage === 'idle' ? '<span class="spin"></span>' : '') + label;
-
-  $('pay').disabled = working || stage !== 'cart';
-  $('cancel').disabled = working || (stage !== 'cart' && stage !== 'line');
+  $('payBox').hidden = stage !== 'cart'; $('pay').disabled = working;
+  $('cancel').hidden = stage !== 'cart' && stage !== 'line'; $('cancel').disabled = working;
   $('cancel').textContent = stage === 'line' ? 'Leave the line' : 'Cancel cart';
 
   const done = stage === 'paid', inCart = stage === 'cart';
@@ -163,7 +220,7 @@ function paint() {
 function render(s) {
   sale = s;
   if (s.serverNow) skew = s.serverNow - Date.now();
-  $('price').textContent = rupee(s.salePrice);
+  $('price').textContent = rupee(s.salePrice); $('dueAmt').textContent = rupee(s.salePrice); $('pay').textContent = 'Confirm payment of ' + rupee(s.salePrice);
   $('old').textContent = rupee(s.originalPrice);
   $('disc').textContent = s.discountPercent + '% off';
   const map = { LIVE: ['ok live', 'Live now'], SOLD_OUT: ['bad', 'Sold out'], UPCOMING: ['info', 'Starting soon'], ENDED: ['', 'Ended'] };
@@ -203,27 +260,31 @@ api('/api/sale/' + SKU).then((r) => r.ok && render(r.body));   // do not wait fo
 
 // ---------------------------------------------------------------- reservation timer
 function stopTimers() { clearInterval(holdTimer); clearInterval(waitTimer); $('holdwrap').style.display = 'none'; }
-function reset(stageName = 'idle') { stopTimers(); rid = null; stage = stageName; $('summary').hidden = true; paint(); }
+function reset(stageName = 'idle') { stopTimers(); rid = null; lastPos = null; stage = stageName; $('summary').hidden = true; setNote(null); paint(); }
 
 function enterCart(id, expiresAt, note = '') {
   stopTimers(); rid = id; stage = 'cart'; $('summary').hidden = true;
   const total = sale && sale.holdSeconds ? sale.holdSeconds * 1000 : Math.max(1, expiresAt - now());
   $('holdwrap').style.display = 'block';
+  const said = new Set();
   const tick = () => {
     const left = expiresAt - now();
     if (left <= 0) { reset(); say('warn', 'Reservation expired.', 'The phone went to the next customer in line. You can try again if a unit is free.'); return; }
     const bar = $('hold');
     bar.style.width = Math.min(100, (left / total) * 100) + '%';
     bar.className = left < 30000 ? 'low' : '';
-    say('ok', 'Phone reserved for you.', (note ? note + ' ' : '') + 'Complete payment within ' + mmss(left) + '.');
+    customMsg = true; paintMsg('ok', 'Phone reserved for you.', (note ? note + ' ' : '') + 'Complete payment within ' + mmss(left) + '.');
+    setNote('ok', 'Reserved for you \u00b7 pay within ' + mmss(left)); $('dueLeft').textContent = mmss(left);
+    for (const m of [60000, 30000]) if (left <= m && !said.has(m)) { said.add(m); announce(m === 60000 ? 'One minute left to pay.' : '30 seconds left to pay.'); }
   };
-  tick(); if (stage === 'cart') holdTimer = setInterval(tick, 1000);
+  tick(); if (stage === 'cart') { announce((note ? note + ' ' : '') + 'Phone reserved. Pay within ' + mmss(expiresAt - now()) + '.'); holdTimer = setInterval(tick, 1000); }
   paint();
 }
 
 function enterPaid(id, amount) {
   reset('paid'); rid = id;
-  say('ok', 'Order confirmed.', 'Thank you! The phone is yours and this unit will never go back on sale.');
+  say('ok', 'Purchased.', 'Your order is confirmed.');
+  setNote('gold', 'Purchased. Your order is confirmed.');
   const rows = [['Item', 'Mobile Phone'], ['Amount paid', rupee(amount != null ? amount : sale ? sale.salePrice : 0)],
     ['Reference', String(id || '').slice(0, 8).toUpperCase()], ['Status', 'Confirmed']];
   $('summary').innerHTML = rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
@@ -232,13 +293,14 @@ function enterPaid(id, amount) {
 
 // Sold out and in line: ask "where am I?" until the server hands us a unit.
 function watchWaitlist() {
-  stopTimers(); stage = 'line'; paint();
+  stopTimers(); stage = 'line'; lastPos = null; paint();
   const check = async () => {
     const r = await api('/api/sale/' + SKU + '/me', { headers: hdr() });
     if (!r.ok) return;                           // a hiccup: keep waiting, try again next second
     const m = r.body;
     if (m.state === 'WAITING') {
-      say('info', 'You are #' + m.position + ' of ' + m.waitlistSize + ' in line.', "If a customer doesn't pay in time, the phone is handed to you automatically. Keep this page open.");
+      say('info', 'You are #' + m.position + ' of ' + m.waitlistSize + ' in line.', "If a customer doesn't pay in time, the phone is handed to you automatically. Keep this page open.", m.position === lastPos);   // announce only when the position changes
+      lastPos = m.position; setNote('info', "You're #" + m.position + ' in line');
     } else if (m.state === 'HELD') {
       clearInterval(waitTimer); enterCart(m.reservationId, m.expiresAt, 'Your turn! A phone was just released and handed to you.');
     } else if (m.state === 'CONFIRMED') { clearInterval(waitTimer); enterPaid(m.reservationId); }
@@ -276,8 +338,21 @@ async function restore() {
 
 // ---------------------------------------------------------------- actions
 function busy(on) { working = on; paint(); }
+// The buttons the customer needs next (Pay now, Cancel) replace the one they just pressed, in the same place.
+// If the page is scrolled so they would sit off screen, bring them into view; otherwise do not move the page at all.
+function showActions() {
+  const box = document.querySelector('.card-actions'), r = box.getBoundingClientRect();
+  if (r.top < 0 || r.bottom > innerHeight) document.querySelector('.card-actions').scrollIntoView({ block: 'nearest' });
+}
+const withFocus = (fn) => async () => { await fn(); keepFocus(); };
+const withActions = (fn) => async () => { await fn(); keepFocus(); showActions(); };
 
-$('cart').onclick = async () => {
+// Add to cart reserves; once reserved the same button reads Pay now and takes the customer down to the payment section.
+function goPay() {
+  $('orderPanel').scrollIntoView({ block: 'start' });
+  $('pay').focus({ preventScroll: true });
+}
+const reserve = withActions(async () => {
   busy(true);
   const r = await api('/api/sale/' + SKU + '/cart', { method: 'POST', headers: { ...hdr(), 'Idempotency-Key': uuid() } });
   busy(false);
@@ -290,9 +365,10 @@ $('cart').onclick = async () => {
     else if (b.lineClosed) say('bad', 'Sold out.', 'Every phone has been bought, so there is nothing left to wait for.');
     else say('bad', 'Sold out.', 'All units are gone and the waiting line is full. Please check back later.');
   } else say(r.status === 0 || r.status === 503 ? 'bad' : 'warn', '', explain(r));
-};
+});
+$('cart').onclick = () => (stage === 'cart' ? goPay() : reserve());
 
-$('pay').onclick = async () => {
+$('pay').onclick = withFocus(async () => {
   busy(true); say('info', 'Processing payment', 'Please wait a moment.');
   const o = await api('/api/checkout/' + rid, { method: 'POST', headers: hdr() });
   if (!o.ok) {
@@ -308,9 +384,9 @@ $('pay').onclick = async () => {
   if (out === 'PAID') enterPaid(rid, o.body.amount);
   else if (out === 'REFUNDED_LATE_PAYMENT') { reset(); say('warn', 'Payment refunded.', 'It arrived after your reservation expired, so the money was returned automatically.'); }
   else say('warn', 'Payment result:', String(out || p.status));
-};
+});
 
-$('cancel').onclick = async () => {
+$('cancel').onclick = withFocus(async () => {
   busy(true);
   if (stage === 'line') {
     await api('/api/sale/' + SKU + '/waitlist', { method: 'DELETE', headers: hdr() });
@@ -320,9 +396,9 @@ $('cancel').onclick = async () => {
   busy(false);
   if (r.status === 409) return say('warn', 'Nothing to cancel.', 'This reservation is already paid or finished.');
   reset(); say('', 'Cart cancelled.', 'The phone goes to the next customer in line.');
-};
+});
 
-$('resetSale').onclick = async () => {
+$('resetSale').onclick = withFocus(async () => {
   busy(true);
   const r = await api('/api/dev/reset', { method: 'POST' });
   busy(false);
@@ -332,7 +408,7 @@ $('resetSale').onclick = async () => {
   if (fresh.ok) render(fresh.body);
   say('ok', 'Sale reset.', 'All ' + ((sale && sale.total) || 10) + ' phones are back on sale and every cart is cleared.');
   restore();
-};
+});
 api('/api/config').then((c) => { if (c.ok && c.body.demoLogin) $('demoTools').hidden = false; });   // only where demo helpers exist
 
 // ---------------------------------------------------------------- customer id
@@ -347,6 +423,16 @@ function commitId() {
 $('uid').addEventListener('change', commitId);
 $('uid').addEventListener('input', () => { const ok = validId(uid()); $('uiderr').textContent = ok || !uid() ? '' : 'Use 1 to 64 letters, digits, "-" or "_".'; });
 commitId();
+
+// "Notify me" on the display-only appliances: demo feedback only, nothing is stored or sent.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.notify');
+  if (!b || b.getAttribute('aria-disabled') === 'true') return;
+  b.textContent = "We'll let you know";
+  b.setAttribute('aria-disabled', 'true');
+  const card = b.closest('.pcard'), name = card && card.querySelector('h3') ? card.querySelector('h3').textContent : 'this product';
+  announce("Thanks. We'll let you know when " + name + ' is available.');
+});
 </script>
 </body>
 </html>

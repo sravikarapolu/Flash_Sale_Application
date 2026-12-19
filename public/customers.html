@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diwali Mega Sale | Customers</title>
+<title>Carelon Marketplace | Customers</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="top"><div class="top-in">
-  <a class="brand" href="/"><span class="mark"></span><span><b>Diwali Mega Sale</b><small>Flash sale &middot; inventory allocation</small></span></a>
+  <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
   <nav aria-label="Pages">
     <a href="/" title="The customer's view of the sale">Shop</a>
-    <a class="on" href="/customers.html" aria-current="page" title="Watch several named customers compete">Customers</a>
+    <a class="on" aria-current="page" href="/customers.html" title="Watch several named customers compete">Customers</a>
     <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
   </nav>
 </div></header>
 
-<main>
+<main id="main" tabindex="-1">
   <h1 class="page-title">Customers compete for the phones</h1>
   <p class="page-sub">Each card is a separate customer with their own cart. Click for them one at a time, or all at once, and watch the server decide. The ledger below shows the server's own records, read live from Redis.</p>
 
@@ -50,20 +51,23 @@
       </div>
     </div>
 
+    <p class="hint-s" id="tbhelp"><b>All click together:</b> every customer clicks in the same instant. <b>Click one by one:</b> one customer every 450 ms, so you can follow the order. <b>Expire unpaid carts now:</b> pretend every unpaid cart ran out of time. <b>Reset sale:</b> back to full stock, every cart cleared.</p>
+
     <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">12 customers are competing for the phones. Press <b>All click together</b>, pay for a few, then press <b>Expire unpaid carts now</b> to watch the waiting line get served.</div>
+    <p class="hint-s"><a href="#ledgerCard">Jump to the server ledger &darr;</a></p>
   </section>
 
   <div class="people" id="cust" aria-label="Customers"></div>
 
   <div class="grid-2" style="margin-top:20px">
-    <section class="card">
-      <h3>Server ledger</h3>
+    <section class="card" id="ledgerCard" style="scroll-margin-top:16px">
+      <h2>Server ledger</h2>
       <p class="hint">What Redis currently holds, in order of arrival.</p>
       <table class="tbl"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Time left</th></tr></thead><tbody id="ledger"></tbody></table>
       <div class="empty" id="emptyL">No reservations yet.</div>
     </section>
     <section class="card">
-      <h3>Activity</h3>
+      <h2>Activity</h2>
       <p class="hint">Every request, in the order the server answered it.</p>
       <div class="log" id="log" aria-live="off"></div>
     </section>
@@ -140,19 +144,28 @@ function stateOf(c) {
   return ['', '', 'Not clicked', 'Has not pressed Add to cart yet.'];
 }
 function renderCards() {
-  $('cust').innerHTML = customers.map((c, i) => {
+  // Keyboard focus must survive the live refresh: remember which button had it and put it back afterwards.
+  const ae = document.activeElement, focusKey = ae && ae.dataset && ae.dataset.a ? ae.dataset.a + ':' + ae.dataset.i : null;
+  const html = customers.map((c, i) => {
     const [cls, badge, text, desc] = stateOf(c);
     const held = cls === 'held';
-    const dis = (cond) => (cond || running ? 'disabled' : '');
+    const showAdd = !held && cls !== 'paid' && cls !== 'wait';   // paid and in-line customers have nothing to add
+    const showPay = held;                                         // Pay and Cancel only exist while there is a cart
+    const off = running ? ' disabled' : '';
+    const btn = (kind, label, a) => '<button class="btn ' + kind + '" data-a="' + a + '" data-i="' + i + '"' + off + '>' + label + '</button>';
+    const buttons = (showAdd ? btn('btn-primary', 'Add to cart', 'add') : '') + (showPay ? btn('btn-success', 'Pay', 'pay') + btn('btn-outline', 'Cancel', 'cancel') : '');
     return '<div class="person ' + cls + '"><div class="head"><span class="av" aria-hidden="true">' + esc(c.name[0]) + '</span>' +
       '<span class="nm">' + esc(c.name) + '</span><span class="badge ' + badge + '">' + esc(text) + '</span></div>' +
-      '<div class="txt">' + esc(desc) + '</div>' +
-      '<div class="row">' +
-      '<button class="btn btn-primary" data-a="add" data-i="' + i + '" ' + dis(cls === 'paid' || held) + '>Add to cart</button>' +
-      '<button class="btn btn-success" data-a="pay" data-i="' + i + '" ' + dis(!held) + '>Pay</button>' +
-      '<button class="btn btn-outline" data-a="cancel" data-i="' + i + '" ' + dis(!held) + '>Cancel</button>' +
-      '</div></div>';
+      '<div class="txt">' + esc(desc) + '</div>' + (buttons ? '<div class="row">' + buttons + '</div>' : '') + '</div>';
   }).join('');
+  if (html === renderCards.last) return;
+  renderCards.last = html;
+  $('cust').innerHTML = html;
+  if (focusKey) {
+    const [a, i] = focusKey.split(':');
+    const back = $('cust').querySelector('[data-a="' + a + '"][data-i="' + i + '"]');
+    if (back && !back.disabled) back.focus({ preventScroll: true });
+  }
 }
 $('cust').onclick = (e) => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;

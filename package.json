@@ -8,7 +8,8 @@
     "start:worker": "ROLE=worker node src/server.js",
     "test": "jest --runInBand --forceExit",
     "test:real": "node scripts/test-real.js",
-    "demo:race": "node scripts/race.js"
+    "demo:race": "node scripts/race.js",
+    "test:coverage": "jest --runInBand --forceExit --coverage --collectCoverageFrom=src/**/*.js"
   },
   "keywords": [],
   "author": "",
