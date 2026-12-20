@@ -21,7 +21,7 @@
 
 <main id="main" tabindex="-1">
   <h1 class="page-title">Load test: a crowd at the same moment</h1>
-  <p class="page-sub">Release a crowd of virtual customers at the same moment and check the result: exactly as many winners as there are units, never more, and everyone else told clearly.</p>
+  <p class="page-sub">Release a crowd of virtual customers at the same moment and check the result: exactly as many customers get a phone as there are units, never more, and everyone else told clearly.</p>
 
   <div class="notice bad banner-err" id="offline" role="alert"><b>Cannot reach the server.</b> Retrying&hellip;</div>
   <div class="notice info" id="demoNote" role="status" hidden></div>
@@ -53,12 +53,12 @@
 
       <div class="btns" style="margin-top:6px">
         <button class="btn btn-primary btn-lg btn-block" id="race" type="button">Release all at once</button>
-        <button class="btn btn-success" id="pay" type="button" disabled>Winners pay</button>
-        <button class="btn btn-outline" id="cancel" type="button" disabled>Winners cancel</button>
+        <button class="btn btn-success" id="pay" type="button" disabled>Cart holders pay</button>
+        <button class="btn btn-outline" id="cancel" type="button" disabled>Cart holders cancel</button>
         <button class="btn btn-outline" id="expire" type="button" title="Pretend every unpaid cart ran out of time">Expire unpaid carts</button>
         <button class="btn btn-outline" id="reset" type="button" title="Back to full stock">Reset sale</button>
       </div>
-      <p style="margin:14px 0 0;color:var(--muted);font-size:13px"><b>Tip.</b> After the race, press <b>Winners cancel</b> or <b>Expire unpaid carts</b>. The freed units go to the customers in line, first in line first.</p>
+      <p style="margin:14px 0 0;color:var(--muted);font-size:13px"><b>Tip.</b> After the race, press <b>Cart holders cancel</b> or <b>Expire unpaid carts</b>. The freed units go to the customers in line, first in line first.</p>
     </section>
 
     <section class="card" aria-label="Results">
@@ -135,8 +135,8 @@ function lock(on) {
   $('n').disabled = on;
   if (on) $('pay').disabled = $('cancel').disabled = true;
 }
-const winners = () => users.filter((u) => u.cls === 'win');
-const unlockWinners = () => { $('pay').disabled = $('cancel').disabled = winners().length === 0; };
+const cartHolders = () => users.filter((u) => u.cls === 'win');
+const unlockCartHolders = () => { $('pay').disabled = $('cancel').disabled = cartHolders().length === 0; };
 
 // ---------------------------------------------------------------- the race
 $('race').onclick = async () => {
@@ -169,37 +169,37 @@ $('race').onclick = async () => {
   } else if (wins < expected && thr > 0) {
     verdict('warn', '<b>' + wins + ' got a phone.</b> ' + thr + ' request(s) were throttled before they reached the inventory, so ' + (expected - wins) + ' unit(s) remain. Nobody was oversold.');
   } else {
-    verdict('bad', '<b>Unexpected:</b> ' + wins + ' winners for ' + expected + ' expected. Check the server logs.');
+    verdict('bad', '<b>Unexpected:</b> ' + wins + ' got a phone but ' + expected + ' were expected. Check the server logs.');
   }
   log('result: ' + wins + ' got a phone, ' + line + ' in line, ' + users.filter((u) => u.cls === 'lose').length + ' sold out, ' + thr + ' throttled');
-  lock(false); unlockWinners();
+  lock(false); unlockCartHolders();
 };
 
 // ---------------------------------------------------------------- after the race
 $('pay').onclick = async () => {
   lock(true);
-  const ws = winners();
+  const ws = cartHolders();
   await Promise.all(ws.map(async (u) => {
     const o = await api('/api/checkout/' + u.rid, { method: 'POST', headers: hdr(u) });
     if (!o.ok || !o.body.paymentId) return;
     const p = await api('/api/dev/pay/' + o.body.paymentId, { method: 'POST', headers: hdr(u), body: '{}' });
     if (p.body.outcome === 'PAID') { set(u, 'paid'); draw(); }
   }));
-  log(ws.length + ' winner(s) paid. Those units are sold for good.');
+  log(ws.length + ' cart holder(s) paid. Those units are sold for good.');
   const r = await tilesFromServer();
   if (r && r.closed) {
     log('Every unit is now sold, so the waiting line closed: ' + r.closed + ' customer(s) were told sold out.');
     verdict('ok', '<b>Payments confirmed.</b> Every unit is sold for good, so the waiting line closed and ' + r.closed + ' waiting customer(s) were told sold out.');
   } else verdict('ok', '<b>Payments confirmed.</b> Paid units never return to stock.');
-  await refreshStock(); lock(false); unlockWinners();
+  await refreshStock(); lock(false); unlockCartHolders();
 };
 
 $('cancel').onclick = async () => {
   lock(true);
-  const ws = winners();
+  const ws = cartHolders();
   await Promise.all(ws.map(async (u) => { await api('/api/reservations/' + u.rid, { method: 'DELETE', headers: hdr(u) }); set(u, 'canc'); draw(); }));
-  log(ws.length + ' winner(s) abandoned their carts.');
-  await syncPromoted(ws.length + ' unit(s) freed'); lock(false); unlockWinners();
+  log(ws.length + ' cart holder(s) abandoned their carts.');
+  await syncPromoted(ws.length + ' unit(s) freed'); lock(false); unlockCartHolders();
 };
 
 // Customers in line are handed freed units automatically: reflect that on their tiles.
@@ -231,10 +231,10 @@ async function syncPromoted(what) {
 $('expire').onclick = async () => {
   lock(true);
   const r = await api('/api/dev/expire', { method: 'POST' });
-  if (!r.ok) { lock(false); unlockWinners(); return log('could not expire carts (' + (r.body.error || r.status) + ')'); }
+  if (!r.ok) { lock(false); unlockCartHolders(); return log('could not expire carts (' + (r.body.error || r.status) + ')'); }
   for (const u of users) if (u.cls === 'win') set(u, 'canc');   // their unpaid carts just ran out
   await syncPromoted('Time ran out on ' + r.body.released + ' unpaid cart(s)');
-  lock(false); unlockWinners();
+  lock(false); unlockCartHolders();
 };
 
 $('reset').onclick = async () => {

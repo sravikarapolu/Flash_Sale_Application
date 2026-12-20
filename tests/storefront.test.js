@@ -275,6 +275,27 @@ describe('Customers page default roster', () => {
     expect(html).toContain('>20 customers are competing for the phones.');
     expect(html).not.toContain('>12 customers are competing');
   });
+
+  const roster = () => { const m = html.match(/const NAMES = \[([^\]]*)\]/); return m ? m[1].split(',').map((x) => x.trim().replace(/^'|'$/g, '')) : []; };
+  test('every customer up to the 40 cap has their own real first name: no "Asha 2" repeats', () => {
+    const names = roster();
+    expect(names.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(names.length);   // all different
+    for (const n of names) expect(n).toMatch(/^[A-Z][a-z]+$/);                     // a name, no digits or spaces
+  });
+  test('the names the earlier demos and answers refer to are still the first on the list', () => {
+    expect(roster().slice(0, 16)).toEqual(['Asha','Ravi','Meera','Karan','Divya','Arjun','Sneha','Vikram','Pooja','Rohan','Nisha','Imran','Kavya','Sameer','Tara','Dev']);
+  });
+});
+
+describe('Load test wording', () => {
+  const sim = read('sim.html');
+  test('says "cart holders", never "winners": the buttons, the tip, the verdict and the log', () => {
+    expect(sim).not.toMatch(/winner/i);                                              // nowhere on the page, in markup or script text
+    expect(sim).toMatch(/id="pay"[^>]*>Cart holders pay</);
+    expect(sim).toMatch(/id="cancel"[^>]*>Cart holders cancel</);
+    expect(sim).toMatch(/press <b>Cart holders cancel<\/b>/);
+  });
 });
 
 // ================================================= a reviewer who has never seen the project must understand it
@@ -311,19 +332,44 @@ describe('reviewer guidance', () => {
     expect(foot).not.toMatch(/Node|Redis|Postgre|Lua|simulated/i);          // the page's own footer is plain English too
   });
 
-  test('"what happens when you press Add to cart" is five plain steps a non-technical reader can follow', () => {
-    const html = how();
-    const flow = html.slice(html.indexOf('<ol class="flow"'), html.indexOf('</ol>', html.indexOf('<ol class="flow"')));
-    expect((flow.match(/class="flow-step"/g) || []).length).toBe(5);
-    expect(html).toMatch(/What happens when you press Add to cart/);
-    // no product names or engineering words anywhere in the flow
-    expect(flow).not.toMatch(/OpenResty|NGINX|Node|Redis|Postgres|BullMQ|Lua|\bAPI\b|atomic|stateless|edge|server|database|worker|rate.?limit|queue|cache/i);
-    // every step is short: a label, a bold title and at most two sentences
-    for (const step of flow.split('class="flow-step"').slice(1)) {
-      const words = step.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).length;
+  // the journey section, from its heading to the next heading
+  const journeySection = () => { const h = how(); const a = h.indexOf('What happens when you press Add to cart'); return h.slice(a, h.indexOf('<h2 class="sec-h">Six questions')); };
+
+  test('"what happens when you press Add to cart" is a five-step timeline with the crowd, the 10 and 10 split, the two payment paths and a hand-over example', () => {
+    const sec = journeySection();
+    expect((sec.match(/class="jstep( last)?"/g) || []).length).toBe(5);
+    expect((sec.match(/class="jnum"/g) || []).length).toBe(5);
+    expect((sec.match(/class="shopper"/g) || []).length).toBe(20);            // twenty shoppers drawn
+    expect(sec).not.toMatch(/class="person"/);                               // .person is the Live demo's card style: reusing it boxed the icons
+    expect(sec).toMatch(/class="outcome"[\s\S]*?<span class="big">10<\/span>[\s\S]*?Phone reserved/);
+    expect(sec).toMatch(/class="outcome wait"[\s\S]*?<span class="big">10<\/span>[\s\S]*?Waiting for a phone/);
+    expect((sec.match(/class="phone"/g) || []).length).toBe(10);               // ten phones drawn
+    expect(sec).toMatch(/Pays in time/); expect(sec).toMatch(/Does not pay/);
+    expect(sec).toMatch(/class="handover"/);
+    expect((sec.match(/class="rule"/g) || []).length).toBe(3);                 // three promises under the timeline
+  });
+
+  test('the timeline is plain English: no engineering words, short paragraphs, and the key ideas are all there', () => {
+    const sec = journeySection();
+    expect(sec).not.toMatch(/\b(OpenResty|NGINX|Node|Redis|Postgres|PostgreSQL|BullMQ|Lua|API|atomic|stateless|edge|servers?|databases?|workers?|rate.?limit|queues?|cache|constraints?|SSE)\b/i);   // whole words only: 'knowledge' is fine
+    for (const para of sec.match(/<p(?:\s[^>]*)?>[\s\S]*?<\/p>/g) || []) {      // real <p> tags only, not <path>
+      const words = para.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).length;
       expect(words).toBeLessThanOrEqual(45);
     }
-    for (const must of ['five minutes', 'waiting line', 'same phone']) expect(flow).toContain(must);
+    for (const must of ['five minutes', 'waiting line', 'first come, first served', 'never']) expect(sec.toLowerCase()).toContain(must);
+  });
+
+  test('the timeline does not reuse the Live demo\'s customer-list classes, so that list keeps its own card grid', () => {
+    expect(how()).not.toMatch(/class="people"/);
+    const rules = css.match(/(?:^|\n)[ \t]*\.people[^{\n]*\{[^}]*\}/g) || [];        // every rule that starts with .people
+    expect(rules.length).toBe(1);                                              // one .people rule: the Live demo's
+    expect(rules[0]).toMatch(/repeat\(auto-fill,\s*minmax\(260px/);
+    expect(css.slice(css.indexOf('@media(max-width:560px)'))).not.toMatch(/\.people\{/);
+    expect(read('customers.html')).toMatch(/class="people" id="cust"/);        // the page still uses it
+  });
+
+  test('the old five-card strip is gone from How it works', () => {
+    expect(how()).not.toMatch(/class="flow"|flow-step/);
   });
 
   test.each(demoPages)('%s has a four-step guide, a live proof panel and understands ?demo=', (p) => {
@@ -360,9 +406,11 @@ describe('reviewer guidance', () => {
   });
 
   test('guide, proof and flow components are styled and stay one column on phones', () => {
-    for (const sel of ['.demo-strip', '.guide', '.checks', '.flow', '.qcard', '.tour']) expect(css).toContain(sel);
+    for (const sel of ['.demo-strip', '.guide', '.checks', '.journey', '.jstep', '.outcome', '.paths', '.qcard', '.tour']) expect(css).toContain(sel);
     const phone = css.slice(css.indexOf('@media(max-width:560px)'));
     expect(phone).toMatch(/\.guide\{[^}]*grid-template-columns:1fr/);
-    expect(phone).toMatch(/\.flow\{[^}]*grid-template-columns:1fr/);
+    expect(phone).toMatch(/\.branch[^{]*\{[^}]*grid-template-columns:1fr/);      // the 10 / 10 boxes stack on a phone
+    expect(phone).toMatch(/\.paths[^{]*\{[^}]*grid-template-columns:1fr/);       // so do the two payment paths
+    expect(css).not.toMatch(/\.flow\{|\.flow-step/);
   });
 });

@@ -257,7 +257,7 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13.5px}
 .hint-s a{display:inline-flex; align-items:center; min-height:44px; font-weight:600}
 #msg:focus{outline:2px solid var(--brand); outline-offset:2px}
 
-/* ===================================================== reviewer guidance: strip, guide, proof, flow, questions */
+/* ===================================================== reviewer guidance: strip, guide, proof, journey, questions */
 .demo-strip{background:var(--gold-soft); border-bottom:1px solid #e5d49a; color:var(--ink); font-size:13px; line-height:1.45; text-align:center; padding:8px 20px}
 .demo-strip b{color:var(--brand)}
 
@@ -295,11 +295,39 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13.5px}
 .tbl .num,.tbl th.num{text-align:right}
 .empty-row{color:var(--muted); padding:16px 10px!important}
 
-.flow{list-style:none; margin:0 0 6px; padding:0; display:grid; grid-template-columns:repeat(5,1fr); gap:14px}
-.flow-step{position:relative; background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:14px; font-size:13px; line-height:1.45; color:var(--ink-2); box-shadow:var(--shadow)}
-.flow-step:not(:last-child)::after{content:"\2192"; position:absolute; right:-13px; top:50%; transform:translateY(-50%); width:12px; text-align:center; color:var(--gold-text); font-weight:700; z-index:1}
-.flow-step small{display:block; font-size:12px; letter-spacing:1.1px; text-transform:uppercase; color:var(--gold-text); font-weight:700; margin-bottom:4px}
-.flow-step b{display:block; color:var(--ink); font-size:15px; margin-bottom:4px}
+/* journey: the step-by-step timeline on How it works */
+.journey-wrap{padding:24px}
+.journey{list-style:none; margin:0 auto; padding:0; max-width:850px; display:grid}
+.jstep{position:relative; display:grid; grid-template-columns:38px 1fr; gap:14px}
+.jstep:not(.last)::before{content:""; position:absolute; left:18px; top:38px; bottom:0; border-left:2px solid var(--line)}
+.jnum{width:38px; height:38px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font:700 15px/1 var(--sans); z-index:1}
+.jbody{padding:4px 0 26px; min-width:0}
+.jstep.last .jbody{padding-bottom:0}
+.jbody h3{font-family:var(--serif); font-size:19px; line-height:1.3; margin:0}
+.jbody p{margin:6px 0 0; color:var(--ink-2); font-size:14.5px; line-height:1.55}
+.jbody h4{margin:0; font-size:15px; line-height:1.35}
+.jnote{display:block; margin-top:6px; font-size:13px; color:var(--muted)}
+.crowd{display:grid; grid-template-columns:repeat(10,1fr); gap:6px; margin:14px 0 4px; max-width:440px}
+.shopper{display:grid; place-items:center; height:26px; color:var(--brand)}
+.shopper svg{width:18px; height:22px}
+.branch,.paths{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:14px}
+.outcome{border-radius:12px; padding:16px; background:var(--ok-bg); color:var(--ok); border:1px solid var(--ok-line)}
+.outcome.wait{background:var(--warn-bg); color:var(--warn); border-color:var(--warn-line)}
+.outcome .big{display:block; font:700 34px/1 var(--serif); margin-bottom:8px}
+.outcome p{margin:6px 0 0; color:inherit; font-size:14px}
+.outcome .jnote{color:inherit; margin-top:12px}
+.phones{display:flex; gap:5px; margin-top:12px; flex-wrap:wrap}
+.phone{width:12px; height:20px; border:1.6px solid currentColor; border-radius:3px; position:relative}
+.phone::after{content:""; position:absolute; width:4px; height:1px; bottom:2px; left:2.4px; background:currentColor}
+.path{border:1px solid var(--line); border-radius:11px; padding:16px; background:var(--surface-2)}
+.path p{font-size:14px}
+.pill{display:block; margin-bottom:6px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.07em; color:var(--ok)}
+.path.exp .pill{color:var(--warn)}
+.handover{margin:12px 0 0; border:1px dashed #d8b86e; background:var(--gold-soft); border-radius:10px; padding:12px 15px; font-size:14px; color:var(--warn)}
+.rules{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:14px}
+.rule{border:1px solid var(--line); border-radius:12px; padding:16px; background:var(--surface)}
+.rule b{display:block; font-size:17px; line-height:1.25; margin-bottom:4px; font-family:var(--serif)}
+.rule p{margin:0; color:var(--ink-2); font-size:14px}
 
 .sec-h{font-family:var(--serif); font-size:22px; margin:30px 0 6px}
 .sec-sub{margin:0 0 16px; color:var(--ink-2); max-width:70ch}
@@ -317,10 +345,15 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13.5px}
 .hero-actions{display:flex; gap:10px; flex-wrap:wrap; margin-top:16px}
 .hero-actions .btn{text-decoration:none; display:inline-flex; align-items:center}
 
-@media(max-width:900px){.guide{grid-template-columns:repeat(2,1fr)} .flow{grid-template-columns:repeat(2,1fr)} .flow-step:not(:last-child)::after{display:none} .checks,.qgrid{grid-template-columns:1fr}}
+@media(max-width:900px){.guide{grid-template-columns:repeat(2,1fr)} .rules{grid-template-columns:1fr} .checks,.qgrid{grid-template-columns:1fr}}
 @media(max-width:560px){
   .guide{grid-template-columns:1fr}
-  .flow{grid-template-columns:1fr}
+  .branch,.paths{grid-template-columns:1fr}
+  .journey-wrap{padding:16px}
+  .jstep{grid-template-columns:32px 1fr; gap:10px}
+  .jnum{width:32px; height:32px}
+  .jstep:not(.last)::before{left:15px; top:32px}
+  .crowd{gap:3px}
   .chk{flex-wrap:wrap}
   .demo-strip{text-align:left; padding:8px 16px}
   .tour{flex-wrap:wrap}
