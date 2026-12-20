@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Carelon Marketplace | Customers</title>
+<title>Carelon Marketplace | Live demo</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -11,17 +11,28 @@
 <header class="top"><div class="top-in">
   <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
   <nav aria-label="Pages">
+    <a href="/how.html" title="A two-minute tour of the design, with live demos">How it works</a>
     <a href="/" title="The customer's view of the sale">Shop</a>
-    <a class="on" aria-current="page" href="/customers.html" title="Watch several named customers compete">Customers</a>
-    <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+    <a class="on" aria-current="page" href="/customers.html" title="Watch 20 named customers compete for 10 phones">Live demo</a>
+    <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Load test</a>
   </nav>
 </div></header>
+<div class="demo-strip" role="note"><b>Demo build.</b> Payments are simulated: no card or real money is used. Stock, the waiting line, expiry and the database are all real.</div>
 
 <main id="main" tabindex="-1">
   <h1 class="page-title">Customers compete for the phones</h1>
   <p class="page-sub">Each card is a separate customer with their own cart. Click for them one at a time, or all at once, and watch the server decide. The ledger below shows the server's own records, read live from Redis.</p>
 
   <div class="notice bad banner-err" id="offline" role="alert"><b>Cannot reach the server.</b> Showing the last known state. Retrying&hellip;</div>
+  <div class="notice info" id="demoNote" role="status" hidden></div>
+
+  <p class="guide-h">Follow along</p>
+  <ol class="guide">
+    <li><b>Press All click together</b>20 customers, 10 phones: 10 get one and the rest join a numbered line.</li>
+    <li><b>Pay for a few</b>Press Pay on some green cards. A paid phone is sold for good.</li>
+    <li><b>Press Expire unpaid carts now</b>Unpaid phones pass to the next customer in line, first come first served.</li>
+    <li><b>Check the Live proof</b>Oversold stays at 0 and every decision is in the audit log, further down.</li>
+  </ol>
 
   <section class="card" aria-label="Controls">
     <div class="stats" id="stats">
@@ -53,11 +64,13 @@
 
     <p class="hint-s" id="tbhelp"><b>All click together:</b> every customer clicks in the same instant. <b>Click one by one:</b> one customer every 450 ms, so you can follow the order. <b>Expire unpaid carts now:</b> pretend every unpaid cart ran out of time. <b>Reset sale:</b> back to full stock, every cart cleared.</p>
 
-    <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">12 customers are competing for the phones. Press <b>All click together</b>, pay for a few, then press <b>Expire unpaid carts now</b> to watch the waiting line get served.</div>
+    <div class="notice" id="verdict" style="margin-top:16px" role="status" aria-live="polite">20 customers are competing for the phones. Press <b>All click together</b>, pay for a few, then press <b>Expire unpaid carts now</b> to watch the waiting line get served.</div>
     <p class="hint-s"><a href="#ledgerCard">Jump to the server ledger &darr;</a></p>
   </section>
 
   <div class="people" id="cust" aria-label="Customers"></div>
+
+  <div class="proof card" id="proof" aria-label="Live proof"></div>
 
   <div class="grid-2" style="margin-top:20px">
     <section class="card" id="ledgerCard" style="scroll-margin-top:16px">
@@ -93,7 +106,7 @@ function ensure(n) {
     customers.push({ id: 'cust-' + base.toLowerCase() + (rep ? rep + 1 : ''), name: base + (rep ? ' ' + (rep + 1) : ''), out: false });
   }
 }
-ensure(12);
+ensure(20);
 
 const mine = (c) => { const r = holders.filter((h) => h.userId === c.id); return r[r.length - 1]; };
 const active = (c) => { const m = mine(c); return !!m && (m.status === 'HELD' || m.status === 'CONFIRMED'); };
@@ -238,7 +251,7 @@ $('expire').onclick = async () => {
   v.innerHTML = '<b>' + released + ' unpaid cart(s) expired.</b> ' + promoted + ' waiting customer(s) were handed a unit automatically, first in line first. Their cards turn green.';
 };
 $('add').onclick = () => {
-  if (customers.length >= MAX_CUSTOMERS) return log('This page supports up to ' + MAX_CUSTOMERS + ' customers. Use the Stampede test for more.');
+  if (customers.length >= MAX_CUSTOMERS) return log('This page supports up to ' + MAX_CUSTOMERS + ' customers. Use the Load test for more.');
   ensure(customers.length + 1); pull();
 };
 $('reset').onclick = async () => {
@@ -250,6 +263,34 @@ $('reset').onclick = async () => {
   await pull(); setRunning(false);
 };
 renderCards(); pull();
+FS.mountProof('proof');
+
+// Started from the How it works page (?demo=order|together|expire). The sale is reset first so the result matches the explanation.
+(async () => {
+  const demo = new URLSearchParams(location.search).get('demo');
+  const says = {
+    order: 'Customers click one every 450 ms so you can follow the order. First come, first served.',
+    together: 'All 20 customers click in the same instant. Watch the server decide who gets a phone.',
+    expire: 'All 20 click together, three customers pay, then time runs out on the rest. Watch the unpaid phones pass to the line, in order.',
+  };
+  if (!says[demo]) return;
+  history.replaceState(null, '', location.pathname);
+  const note = $('demoNote'); note.hidden = false;
+  note.innerHTML = '<b>Demo running.</b> ' + says[demo] + ' The sale was reset first.';
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await $('reset').onclick(); await wait(400);
+  if (demo === 'order') await $('oneByOne').onclick();
+  else {
+    await $('together').onclick();
+    if (demo === 'expire') {
+      await wait(1500);
+      for (const c of customers.filter(active).slice(0, 3)) await pay(c);
+      await wait(1500);
+      await $('expire').onclick();
+    }
+  }
+  note.innerHTML = '<b>Demo finished.</b> ' + says[demo] + ' Scroll to the Live proof to check the result.';
+})();
 </script>
 </body>
 </html>

@@ -10,7 +10,7 @@ const { signJwt, verifyJwt } = require('../src/auth');
 const mw = require('../src/middleware');
 const makeKeys = require('../src/keys');
 const { createMetrics } = require('../src/metrics');
-const { createRedis, createDb } = require('../src/infra');
+const { createRedis, createDb, hardenPool, poolOptions } = require('../src/infra');
 const { createPersistHandlers } = require('../src/persist');
 const { createProducer, startWorker } = require('../src/queue');
 const { createNotifier } = require('../src/notifier');
@@ -27,7 +27,7 @@ function withEnv(vars, fn) {
   for (const k of Object.keys(vars)) { saved[k] = process.env[k]; if (vars[k] === undefined) delete process.env[k]; else process.env[k] = vars[k]; }
   try { return fn(); } finally { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
 }
-const CLEAN = ['NODE_ENV', 'PORT', 'ROLE', 'TOTAL_STOCK', 'HOLD_TTL_SEC', 'SALE_START_AT', 'SALE_END_AT', 'ORIGINAL_PRICE', 'DISCOUNT_PERCENT',
+const CLEAN = ['NODE_ENV', 'PORT', 'ROLE', 'WORKER_CONCURRENCY', 'TOTAL_STOCK', 'HOLD_TTL_SEC', 'SALE_START_AT', 'SALE_END_AT', 'ORIGINAL_PRICE', 'DISCOUNT_PERCENT',
   'WAITLIST_CAP', 'JWT_SECRET', 'PAYMENT_WEBHOOK_SECRET', 'ADMIN_TOKEN', 'ALLOW_DEMO_HEADER', 'ENABLE_DEV_ROUTES', 'AUTO_SEED', 'PERSIST_MODE', 'SKU'];
 const cleanEnv = (extra = {}) => Object.fromEntries(CLEAN.map((k) => [k, undefined]).concat(Object.entries(extra)));
 
@@ -66,6 +66,56 @@ describe('config', () => {
   test('explicit overrides beat the environment', () => {
     const c = withEnv(cleanEnv({ TOTAL_STOCK: '25' }), () => loadConfig({ totalStock: 3 }));
     expect(c.totalStock).toBe(3);
+  });
+
+  describe('sale times must say which timezone they mean', () => {
+    const load = (env) => withEnv(cleanEnv(env), () => loadConfig());
+
+    test.each([
+      ['2026-11-08T12:00:00Z', '2026-11-08T12:00:00.000Z'],
+      ['2026-11-08T12:00:00+05:30', '2026-11-08T06:30:00.000Z'],
+      ['2026-11-08T12:00:00.250-04:00', '2026-11-08T16:00:00.250Z'],
+    ])('SALE_START_AT=%s is accepted and means one exact instant', (value, utc) => {
+      expect(new Date(load({ SALE_START_AT: value }).saleStartAt).toISOString()).toBe(utc);
+    });
+
+    test.each([
+      '2026-11-08T12:00:00',        // no timezone: it would silently mean the server's own zone (UTC in Docker = 5:30 PM in India)
+      '2026-11-08T12:00',
+      '2026-11-08 12:00:00',
+      '2026-11-08',
+      'tomorrow at noon',
+      '2026-13-40T12:00:00Z',       // looks right but is not a real date
+    ])('SALE_START_AT=%j is refused at startup with a message that shows a working example', (value) => {
+      expect(() => load({ SALE_START_AT: value })).toThrow(/SALE_START_AT.*2026-11-08T12:00:00\+05:30/);
+    });
+
+    test('SALE_END_AT is checked the same way', () => {
+      expect(() => load({ SALE_END_AT: '2026-11-08T13:00:00' })).toThrow(/SALE_END_AT/);
+      expect(load({ SALE_END_AT: '2026-11-08T13:00:00+05:30' }).saleEndAt).toBe(Date.parse('2026-11-08T07:30:00Z'));
+    });
+
+    test('leaving them empty still means "open now, never ends"', () => {
+      const before = Date.now();
+      const c = load({ SALE_START_AT: '', SALE_END_AT: '' });
+      expect(c.saleStartAt).toBeGreaterThanOrEqual(before);
+      expect(c.saleEndAt).toBe(0);
+    });
+  });
+
+  test.each(['abc', '-1', '2.5', 'Infinity'])('TOTAL_STOCK=%s is refused instead of seeding a broken sale', (value) => {
+    expect(() => withEnv(cleanEnv({ TOTAL_STOCK: value }), () => loadConfig())).toThrow(/TOTAL_STOCK/);
+  });
+
+  test('queue worker concurrency defaults to 1 and can be set with WORKER_CONCURRENCY', () => {
+    expect(withEnv(cleanEnv({}), () => loadConfig()).workerConcurrency).toBe(1);
+    expect(withEnv(cleanEnv({ WORKER_CONCURRENCY: '4' }), () => loadConfig()).workerConcurrency).toBe(4);
+  });
+  test.each(['0', '-2', 'abc', '2.5'])('WORKER_CONCURRENCY=%s is refused', (value) => {
+    expect(() => withEnv(cleanEnv({ WORKER_CONCURRENCY: value }), () => loadConfig())).toThrow(/WORKER_CONCURRENCY/);
+  });
+  test('TOTAL_STOCK=0 is allowed (a sale that is already sold out)', () => {
+    expect(withEnv(cleanEnv({ TOTAL_STOCK: '0' }), () => loadConfig()).totalStock).toBe(0);
   });
 
   test.each([
@@ -298,6 +348,56 @@ describe('Postgres persistence handlers', () => {
   });
   afterEach(async () => { await db.end(); });
 
+  describe('ordered writes (async mode with several workers: a cancel can be picked up before its reserve)', () => {
+    let strict;
+    beforeEach(() => { strict = createPersistHandlers({ db, metrics, log: silent, strictOrder: true }); });
+    const ID = '00000000-0000-0000-0000-0000000000aa';
+
+    test('a release for a reservation that is not saved yet fails so the queue retries it', async () => {
+      await expect(strict.release({ id: ID, sku: 'phone', status: 'CANCELLED' })).rejects.toThrow(/not saved yet/);
+      expect(await avail()).toBe(2);
+    });
+    test('the retry applies once the reserve has landed, and the stock ends correct', async () => {
+      await expect(strict.release({ id: ID, sku: 'phone', status: 'CANCELLED' })).rejects.toThrow(/not saved yet/);
+      await strict.reserve(job(ID, 'u1'));
+      expect(await avail()).toBe(1);
+      await strict.release({ id: ID, sku: 'phone', status: 'CANCELLED' });
+      expect(await status(ID)).toBe('CANCELLED');
+      expect(await avail()).toBe(2);
+    });
+    test('a confirm that arrives before its reserve also waits for it', async () => {
+      await expect(strict.confirm({ id: ID })).rejects.toThrow(/not saved yet/);
+      await strict.reserve(job(ID, 'u1'));
+      await strict.confirm({ id: ID });
+      expect(await status(ID)).toBe('CONFIRMED');
+    });
+    test('replaying a release that already applied stays a harmless no-op', async () => {
+      await strict.reserve(job(ID, 'u1'));
+      await strict.release({ id: ID, sku: 'phone', status: 'CANCELLED' });
+      await expect(strict.release({ id: ID, sku: 'phone', status: 'CANCELLED' })).resolves.toBeUndefined();
+      expect(await avail()).toBe(2);
+    });
+    test.each([['release', { id: 'r1', sku: 'phone', status: 'CANCELLED' }], ['confirm', { id: 'r1' }]])(
+      'a %s is not lost when the reserve lands between its update and its check (checks first, then updates)', async (name, data) => {
+        // a scripted connection: the update misses (the reserve has not committed), and the reserve commits
+        // straight after that miss. A handler that updates first and checks afterwards sees the row, decides
+        // "already applied" and drops the job; one that checks first sees nothing and retries.
+        let landed = false; const seen = [];
+        const fakeDb = { connect: async () => ({ release() {}, query: async (q) => {
+          seen.push(String(q).trim().split(/\s+/).slice(0, 2).join(' '));
+          if (/^\s*SELECT 1 FROM reservations/.test(q)) return { rowCount: landed ? 1 : 0, rows: landed ? [{}] : [] };
+          if (/^\s*UPDATE reservations/.test(q)) { landed = true; return { rowCount: 0, rows: [] }; }
+          return { rowCount: 0, rows: [] };
+        } }), query: async () => ({ rowCount: 0, rows: [] }) };
+        const hh = createPersistHandlers({ db: fakeDb, metrics, log: silent, strictOrder: true });
+        await expect(hh[name](data)).rejects.toThrow(/not saved yet/);
+        expect(seen.filter((s) => /^(SELECT|UPDATE)/.test(s))[0]).toBe('SELECT 1');   // the check comes first
+      });
+    test('the default (write-through) handlers keep ignoring a release for an unknown reservation', async () => {
+      await expect(h.release({ id: ID, sku: 'phone', status: 'CANCELLED' })).resolves.toBeUndefined();
+    });
+  });
+
   test('reserve inserts a HELD row and decrements stock', async () => {
     expect(await h.reserve(job('00000000-0000-0000-0000-000000000001', 'u1'))).toBe('OK');
     expect(await avail()).toBe(1);
@@ -385,6 +485,23 @@ describe('inline persistence queue', () => {
     await producer.drain();
     await worker.close(); await producer.close();
     expect(got).toEqual(['a', 'b']);
+  }, 20000);
+
+  test('worker concurrency comes from the config: 4 slow jobs overlap instead of running one by one', async () => {
+    const url = process.env.TEST_REDIS_URL || 'redis://localhost:6390';
+    const Redis = require('ioredis'); const r = new Redis(url); await r.flushall(); r.disconnect();
+    const cfg = { queueMode: 'bullmq', redisUrl: url, workerConcurrency: 4 };
+    let running = 0, peak = 0; const done = [];
+    const handlers = { confirm: async (d) => { running++; peak = Math.max(peak, running); await sleep(300); running--; done.push(d.id); } };
+    const producer = createProducer(cfg);
+    const worker = startWorker(cfg, handlers);
+    expect(worker.concurrency).toBe(4);
+    for (const id of ['a', 'b', 'c', 'd']) await producer.add('confirm', { id });
+    for (let i = 0; i < 100 && done.length < 4; i++) await sleep(50);
+    await producer.drain();
+    await worker.close(); await producer.close();
+    expect(done).toHaveLength(4);
+    expect(peak).toBe(4);
   }, 20000);
 });
 
@@ -522,6 +639,45 @@ describe('infra factories', () => {
   });
 });
 
+// ======================================================================================== Postgres outage behaviour
+describe('Postgres pool resilience', () => {
+  const net = require('net');
+
+  test('a dropped idle connection is logged, and does not kill the process', () => {
+    const { Pool } = require('pg');
+    const pool = new Pool({ connectionString: 'postgres://u:p@127.0.0.1:1/x' });
+    const dropped = () => pool.emit('error', new Error('terminating connection due to administrator command'));
+    expect(dropped).toThrow();                      // an unprotected pool: Node treats the event as fatal (this is what crashed api-2)
+    const log = { error: jest.fn() };
+    expect(hardenPool(pool, log)).toBe(pool);
+    expect(dropped).not.toThrow();                  // protected: it is only logged
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(log.error.mock.calls[0][0]).toMatch(/idle connection lost.*terminating connection/);
+  });
+
+  test('the pool waits at most 2 seconds for a connection by default, and the limit is configurable', () => {
+    expect(poolOptions({ databaseUrl: 'postgres://x', dbConnectTimeoutMs: 2000 })).toMatchObject({ connectionString: 'postgres://x', max: 20, connectionTimeoutMillis: 2000 });
+    expect(poolOptions({ databaseUrl: 'postgres://x', dbConnectTimeoutMs: 750 }).connectionTimeoutMillis).toBe(750);
+    expect(withEnv(cleanEnv(), () => loadConfig()).dbConnectTimeoutMs).toBe(2000);
+    expect(withEnv(cleanEnv({ DB_CONNECT_TIMEOUT_MS: '500' }), () => loadConfig()).dbConnectTimeoutMs).toBe(500);
+  });
+
+  test('a database that accepts the connection but never answers fails fast instead of hanging', async () => {
+    const held = [];
+    const server = net.createServer((sock) => held.push(sock));     // a "frozen" Postgres: connects, then says nothing
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const started = Date.now();
+    try {
+      await expect(createDb({ databaseUrl: `postgres://u:p@127.0.0.1:${server.address().port}/x`, dbConnectTimeoutMs: 300 }, { log: { error() {}, warn() {} } }))
+        .rejects.toThrow(/timeout/i);
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      held.forEach((sock) => sock.destroy());
+      await new Promise((r) => server.close(r));
+    }
+  }, 10000);
+});
+
 // ======================================================================================== the HTTP layer: routes not covered elsewhere
 describe('HTTP routes: health, config, admin, metrics, dev helpers, streams', () => {
   let t, srv;
@@ -545,7 +701,7 @@ describe('HTTP routes: health, config, admin, metrics, dev helpers, streams', ()
     expect((await request(t.app).get('/api/sale/phone')).body).toMatchObject({ status: 'LIVE', stock: 4, total: 4, salePrice: 10000, originalPrice: 20000, discountPercent: 50, holdSeconds: 300, lineFull: false });
     await t.close(); t = await build({ saleStartAt: Date.now() + 3600e3 });
     expect((await request(t.app).get('/api/sale/phone')).body.status).toBe('UPCOMING');
-    await t.close(); t = await build({ saleEndAt: Date.now() - 1000 });
+    await t.close(); t = await build({ saleEndAt: Date.now() - 60_000 });
     expect((await request(t.app).get('/api/sale/phone')).body.status).toBe('ENDED');
     await t.close(); t = await build({ totalStock: 1 });
     await t.cart('only');

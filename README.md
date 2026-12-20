@@ -143,7 +143,7 @@ If Redis loses all its data, the app rebuilds stock, holds and paid orders from 
 **Technologies:** PostgreSQL as the source of truth, a recovery routine and reconcile job in Node.js, Prometheus metrics (`prom-client`).
 
 ### Step 10: What the customer sees
-Three pages served by the same Node server: the **Shop** (a storefront with six product cards, where only the phone is live), **Customers** (several named customers competing, with a live ledger) and **Stampede test** (up to 1,000 virtual customers released at once).
+Four pages served by the same Node server: **How it works** (the six questions from the brief, each with a button that runs a live demo), the **Shop** (a storefront with six product cards, where only the phone is live), **Live demo** (20 named customers competing, with a live ledger) and **Load test** (up to 1,000 virtual customers released at once). The two demo pages share a **Live proof** panel that reads the server every two seconds and shows that nothing is oversold, that Redis and the database agree, that every unit is accounted for, that the audit log is complete, and the latest allocation decisions. Every page carries a strip saying payments are simulated.
 
 **Technologies:** plain HTML, CSS and JavaScript, with no framework and no build step.
 
@@ -151,3 +151,8 @@ Three pages served by the same Node server: the **Shop** (a storefront with six 
 The 190 tests include 20 and 1,000 simultaneous customers, and they run both on in-memory stand-ins and on real Redis and Postgres. Load tests measured about 14,300 requests per second through the edge gate with exactly 10 winners every time, on one laptop.
 
 **Technologies:** Jest and Supertest, ioredis-mock and pg-mem, Docker and Docker Compose, autocannon and k6 for load, Kubernetes manifests, a GitHub Actions workflow, and a Render blueprint for a public deployment.
+
+### Step 12: Fixed rules and an audit trail
+Once the first customer has reserved, the sale's rules (how many units, when it opens and closes) are locked in PostgreSQL. A restart with different settings cannot change them, and each refused change is recorded. Every decision is also written to an append-only audit log, in the same transaction as the reservation it concerns: who was reserved a unit and in what order (Redis's own decision counter), who was put in line, who was released or passed over, and who paid. An audit check on the reconcile report proves that every reservation has an entry. Customers turned away at the edge, or beyond the waiting-line limit, are counted in metrics but not listed one by one.
+
+**Technologies:** PostgreSQL tables `sale_rules` and `allocation_log`, a decision counter inside the Redis Lua reserve script, and read-only endpoints `GET /api/admin/audit` (admin token) and `GET /api/dev/audit` (demo).

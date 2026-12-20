@@ -44,16 +44,16 @@ function createProducer(config) {
 }
 
 function startWorker(config, handlers) {
-  if (config.queueMode === 'inline') return { close: async () => {} };
+  if (config.queueMode === 'inline') return { close: async () => {}, concurrency: 1 };
   const { Worker } = require('bullmq');
   const IORedis = require('ioredis');
   const connection = new IORedis(config.redisUrl, { maxRetriesPerRequest: null });
-  const worker = new Worker('persist', (job) => handlers[job.name](job.data), {
-    connection,
-    concurrency: 1, // strict FIFO => reserve always lands before its release/confirm
-  });
+  // One job at a time per worker keeps writes in order. Raising it (or running several workers) is
+  // safe: release/confirm refuse to run before their reserve has landed (see strictOrder in persist.js).
+  const concurrency = config.workerConcurrency || 1;
+  const worker = new Worker('persist', (job) => handlers[job.name](job.data), { connection, concurrency });
   worker.on('failed', (job, err) => console.error(`[worker] ${job && job.name} failed:`, err.message));
-  return { close: async () => { await worker.close(); connection.disconnect(); } };
+  return { close: async () => { await worker.close(); connection.disconnect(); }, concurrency };
 }
 
 module.exports = { createProducer, startWorker };

@@ -17,7 +17,7 @@ function createApp({ config, redis, db, queue, metrics, log = console }) {
   const price = salePrice(config);
 
   // ---- persistence: write-through for winners, durable queue as the retry safety net
-  const handlers = createPersistHandlers({ db, metrics, log });
+  const handlers = createPersistHandlers({ db, metrics, log, strictOrder: config.persistMode === 'async' });
   queue.attach(handlers);
   const persist = {
     async soft(name, data) {
@@ -241,7 +241,36 @@ function createApp({ config, redis, db, queue, metrics, log = console }) {
     } catch (e) { next(e); }
   });
 
+  // The allocation audit log, oldest first. `after` = last id already seen (paging), `limit` up to 1000.
+  const auditPage = async (req, res, next) => {
+    try {
+      const after = Math.max(0, parseInt(req.query.after, 10) || 0);
+      const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 200));
+      const events = (await inventory.listAudit({ after, limit })).map((e) => ({ ...e, at: new Date(e.at).toISOString() }));
+      res.set('Cache-Control', 'no-store');
+      res.json({ events, count: events.length });
+    } catch (e) { next(e); }
+  };
+
   if (config.enableDevRoutes) {
+    app.get('/api/dev/audit', auditPage);
+
+    // Read-only summary behind the demo pages' proof panel: is anything oversold, do Redis and Postgres agree,
+    // is the audit log complete, and what were the latest decisions.
+    app.get('/api/dev/proof', async (_req, res, next) => {
+      try {
+        const r = await inventory.reconcile();
+        res.set('Cache-Control', 'no-store');
+        res.json({
+          total: r.total, available: r.redisStock, held: r.heldInRedis, paid: r.confirmedInDb,
+          waiting: await inventory.waitlistSize(),
+          oversold: Math.max(0, r.heldInRedis + r.confirmedInDb - r.total),
+          storesAgree: r.drift === 0, drift: r.drift, accounted: r.invariantOk,
+          audit: { ...r.audit, missing: (r.audit.missing || []).length }, trail: await inventory.recentAudit(12), checkedAt: new Date().toISOString(),
+        });
+      } catch (e) { next(e); }
+    });
+
     // Demo helper: mint a real JWT for any id (so the demo pages use the same auth path as production).
     app.post('/api/dev/token', (req, res) => {
       const id = req.body && req.body.userId;
@@ -283,6 +312,7 @@ function createApp({ config, redis, db, queue, metrics, log = console }) {
   // ---------- ops ----------
   const admin = (req, res, next) =>
     (req.get('x-admin-token') === config.adminToken ? next() : res.status(403).json({ error: 'FORBIDDEN' }));
+  app.get('/api/admin/audit', admin, auditPage);
   app.get('/api/admin/reconcile', admin, async (_req, res, next) => {
     try { res.json(await inventory.reconcile()); } catch (e) { next(e); }
   });
@@ -336,6 +366,7 @@ function createApp({ config, redis, db, queue, metrics, log = console }) {
   async function stop() {
     timers.forEach(clearInterval);
     for (const c of sseClients) c.end();
+    await inventory.flushAudit();
     await notifier.stop();
   }
 

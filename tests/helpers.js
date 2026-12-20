@@ -11,7 +11,7 @@ const silent = { log() {}, error() {}, warn() {} };
 async function build(overrides = {}) {
   const config = loadConfig({
     queueMode: 'inline',
-    saleStartAt: Date.now() - 1000,
+    saleStartAt: Date.now() - 60_000,
     rateLimitPerUser: 1000,
     rateLimitPerIp: 1e6,
     maxInflight: 1e6,
@@ -31,7 +31,7 @@ async function build(overrides = {}) {
   if (real && redis.status !== 'ready') await new Promise((r) => redis.once('ready', r));
   await redis.flushall();
   const db = await createDb(config, { mock: !real });
-  if (real) await db.query('TRUNCATE reservations, orders, webhook_events, users, inventory');
+  if (real) await db.query('TRUNCATE reservations, orders, webhook_events, users, inventory, sale_rules, allocation_log');
   const metrics = createMetrics();
   const queue = createProducer(config);
   const svc = createApp({ config, redis, db, queue, metrics, log: silent });

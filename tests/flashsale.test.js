@@ -181,11 +181,11 @@ describe('checkout & payment webhook', () => {
   });
 
   test('payment arrives after hold expired => automatic refund, unit not double-sold', async () => {
-    t = await build({ totalStock: 1, holdTtlSec: 0.5 });
+    t = await build({ totalStock: 1 });        // normal hold time: a 0.5 s timer raced the checkout call on a busy machine
     const c = await t.cart('frank');
     const o = await checkout(t, c.body.reservationId, 'frank');
-    await new Promise((r) => setTimeout(r, 700));
-    await t.svc.inventory.sweepExpired();
+    expect(o.status).toBe(201);
+    await t.svc.inventory.expireAllNow();      // the hold runs out, exactly as the sweeper would do it
     expect((await t.cart('grace')).status).toBe(201); // unit went to someone else
 
     const w = await webhook(t, { eventId: 'late-1', paymentId: o.body.paymentId, status: 'success' });

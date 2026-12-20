@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Carelon Marketplace | Stampede test</title>
+<title>Carelon Marketplace | Load test</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -11,17 +11,28 @@
 <header class="top"><div class="top-in">
   <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
   <nav aria-label="Pages">
+    <a href="/how.html" title="A two-minute tour of the design, with live demos">How it works</a>
     <a href="/" title="The customer's view of the sale">Shop</a>
-    <a href="/customers.html" title="Watch several named customers compete">Customers</a>
-    <a class="on" aria-current="page" href="/sim.html" title="Release up to 1,000 virtual customers at once">Stampede test</a>
+    <a href="/customers.html" title="Watch 20 named customers compete for 10 phones">Live demo</a>
+    <a class="on" aria-current="page" href="/sim.html" title="Release up to 1,000 virtual customers at once">Load test</a>
   </nav>
 </div></header>
+<div class="demo-strip" role="note"><b>Demo build.</b> Payments are simulated: no card or real money is used. Stock, the waiting line, expiry and the database are all real.</div>
 
 <main id="main" tabindex="-1">
-  <h1 class="page-title">Stampede test</h1>
+  <h1 class="page-title">Load test: a crowd at the same moment</h1>
   <p class="page-sub">Release a crowd of virtual customers at the same moment and check the result: exactly as many winners as there are units, never more, and everyone else told clearly.</p>
 
   <div class="notice bad banner-err" id="offline" role="alert"><b>Cannot reach the server.</b> Retrying&hellip;</div>
+  <div class="notice info" id="demoNote" role="status" hidden></div>
+
+  <p class="guide-h">Follow along</p>
+  <ol class="guide">
+    <li><b>Choose a crowd</b>Pick from 1 to 1,000 customers and press Release all at once.</li>
+    <li><b>Read the verdict</b>Exactly 10 get a phone, however big the crowd. The rest join the line or are told sold out.</li>
+    <li><b>Cancel, expire or pay</b>Freed phones go to the line in order. When every phone is paid, the line closes.</li>
+    <li><b>Check the Live proof</b>Oversold stays at 0 and the audit log has every decision, at the bottom.</li>
+  </ol>
 
   <div class="grid-side">
     <section class="card" aria-label="Controls">
@@ -66,6 +77,8 @@
       <p style="margin:12px 0 0;color:var(--muted);font-size:13px">A browser sends only about six requests at a time to one host. For a truly simultaneous blast, run <code>node scripts/race.js 20 http://localhost:8080</code>. The result is identical, because Redis decides one request at a time.</p>
     </section>
   </div>
+
+  <div class="proof card" id="proof" aria-label="Live proof"></div>
 </main>
 
 <footer class="foot">Node.js &middot; Redis (atomic Lua scripts) &middot; PostgreSQL &middot; first come, first served &middot; payment gateway simulated in this demo</footer>
@@ -234,6 +247,20 @@ $('reset').onclick = async () => {
   await refreshStock(); lock(false); $('pay').disabled = $('cancel').disabled = true;
 };
 $('n').addEventListener('input', () => { $('nerr').textContent = ''; $('n').removeAttribute('aria-invalid'); });
+FS.mountProof('proof');
+
+// Started from the How it works page (?demo=20, 100 or 1000). The sale is reset first so the result matches the explanation.
+(async () => {
+  const n = Number(new URLSearchParams(location.search).get('demo'));
+  if (!Number.isInteger(n) || n < 1 || n > MAX) return;
+  history.replaceState(null, '', location.pathname);
+  const note = $('demoNote'); note.hidden = false;
+  note.innerHTML = '<b>Demo running.</b> ' + n.toLocaleString() + ' customers click at the same moment for the 10 phones. The sale was reset first.' +
+    (n >= 500 ? ' A browser sends only a few requests at a time, so a crowd this size takes a few seconds to release.' : '');
+  await $('reset').onclick(); await new Promise((r) => setTimeout(r, 400));
+  $('n').value = n; await $('race').onclick();
+  note.innerHTML = '<b>Demo finished.</b> ' + n.toLocaleString() + ' customers clicked. Read the verdict above, then scroll to the Live proof.';
+})();
 </script>
 </body>
 </html>

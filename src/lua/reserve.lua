@@ -9,7 +9,7 @@
 -- KEYS[4] reservation hash   KEYS[5] expiries zset      KEYS[6] waitlist zset
 -- ARGV[1] reservationId  ARGV[2] userId  ARGV[3] holdTtlMs  ARGV[4] nowMs-or-0
 --
--- Returns {code, reservationId, expiresAtMs}:
+-- Returns {code, reservationId, expiresAtMs[, seq]}  (seq = Redis's own decision counter, only when reserved):
 --   1 reserved | 2 user already holds one | 0 sold out | 4 sale not started | 5 sale ended
 
 local now = tonumber(ARGV[4])
@@ -39,4 +39,5 @@ redis.call('HMSET', KEYS[4],
   'expiresAt', expiresAt, 'createdAt', string.format('%.0f', now))
 redis.call('ZADD', KEYS[5], expiresAt, ARGV[1])
 redis.call('ZREM', KEYS[6], ARGV[2])      -- got one: no longer waiting
-return {1, ARGV[1], expiresAt}
+local seq = redis.call('HINCRBY', KEYS[2], 'seq', 1)   -- the true order of decisions, for the audit log
+return {1, ARGV[1], expiresAt, tostring(seq)}

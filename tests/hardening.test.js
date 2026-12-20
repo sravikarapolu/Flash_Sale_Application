@@ -255,11 +255,11 @@ describe('payment provider: Razorpay adapter (against a local fake of its API)',
   });
 
   test('money that arrives after the hold expired is refunded through the provider', async () => {
-    const fake = await razorpayApp({ holdTtlSec: 0.5 });
+    const fake = await razorpayApp();          // normal hold time: a 0.5 s timer raced the checkout call on a busy machine
     const c = await t.cart('rz3');
-    await request(t.app).post(`/api/checkout/${c.body.reservationId}`).set('x-user-id', 'rz3').send();
-    await sleep(700);
-    await t.svc.inventory.sweepExpired();
+    const co = await request(t.app).post(`/api/checkout/${c.body.reservationId}`).set('x-user-id', 'rz3').send();
+    expect(co.status).toBe(201);
+    await t.svc.inventory.expireAllNow();      // the hold runs out, exactly as the sweeper would do it
     const r = await hook(t, payload('payment.captured', 'order_TEST1', 'pay_LATE'), 'evt-late');
     expect(r.body.outcome).toBe('REFUNDED_LATE_PAYMENT');
     const refund = fake.calls.find((c_) => c_.url === '/v1/payments/pay_LATE/refund');

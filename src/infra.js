@@ -20,7 +20,22 @@ function createRedis(config, { mock = false } = {}) {
   });
 }
 
-async function createDb(config, { mock = false } = {}) {
+/** Real-Postgres pool settings. A connection that cannot be had within the limit is an error, not an endless wait. */
+function poolOptions(config) {
+  return { connectionString: config.databaseUrl, max: 20, connectionTimeoutMillis: config.dbConnectTimeoutMs || 2000 };
+}
+
+/**
+ * Postgres restarts, fails over or drops an idle connection: the pool emits 'error'. Node treats an
+ * 'error' event with no listener as fatal, so without this the whole API process dies (one replica did).
+ * The pool already discards the dead connection and opens a new one on the next query.
+ */
+function hardenPool(pool, log = console) {
+  pool.on('error', (e) => log.error(`[db] idle connection lost: ${e.message}`));
+  return pool;
+}
+
+async function createDb(config, { mock = false, log = console } = {}) {
   let pool;
   if (mock) {
     const { newDb } = require('pg-mem');
@@ -29,11 +44,11 @@ async function createDb(config, { mock = false } = {}) {
     pool = new Pool();
   } else {
     const { Pool } = require('pg');
-    pool = new Pool({ connectionString: config.databaseUrl, max: 20 });
+    pool = hardenPool(new Pool(poolOptions(config)), log);
   }
   // Several containers boot at once: serialise schema setup with an advisory lock
   // (CREATE ... IF NOT EXISTS is NOT safe against concurrent creators).
-  const c = await pool.connect();
+  const c = await pool.connect().catch(async (e) => { await pool.end().catch(() => {}); throw e; });
   try {
     if (!mock) await c.query('SELECT pg_advisory_lock(727001)');
     await c.query(read('schema.sql'));
@@ -49,4 +64,4 @@ async function createDb(config, { mock = false } = {}) {
   return pool;
 }
 
-module.exports = { createRedis, createDb };
+module.exports = { createRedis, createDb, hardenPool, poolOptions };

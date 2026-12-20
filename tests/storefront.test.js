@@ -9,13 +9,16 @@ afterAll(async () => { await t.close(); });
 const page = async (path) => { const r = await request(t.app).get(path); expect(r.status).toBe(200); return r.text; };
 
 describe('branding', () => {
-  test.each([['/', 'Shop'], ['/customers.html', 'Customers'], ['/sim.html', 'Stampede test']])(
-    '%s is branded Carelon Marketplace and keeps all three nav links', async (path, label) => {
+  test.each([['/', 'Shop'], ['/how.html', 'How it works'], ['/customers.html', 'Live demo'], ['/sim.html', 'Load test']])(
+    '%s is branded Carelon Marketplace and has the four plainly named nav links', async (path, label) => {
       const html = await page(path);
       expect(html).toContain('<b>Carelon Marketplace</b>');
       expect(html).toContain(`<title>Carelon Marketplace | ${label}</title>`);
       expect(html).not.toContain('<b>Diwali Mega Sale</b>');
-      for (const href of ['href="/"', 'href="/customers.html"', 'href="/sim.html"']) expect(html).toContain(href);
+      for (const href of ['href="/how.html"', 'href="/"', 'href="/customers.html"', 'href="/sim.html"']) expect(html).toContain(href);
+      const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
+      expect([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1])).toEqual(['How it works', 'Shop', 'Live demo', 'Load test']);
+      expect(nav).not.toMatch(/Customers<|Stampede/);
     });
 });
 
@@ -135,7 +138,7 @@ describe('accessibility and readability (shared)', () => {
     expect(phone).toMatch(/\.top nav a\{[^}]*padding:8px 10px/);
   });
 
-  test('the header is a plain row of three links: no Demo tools label or group', () => {
+  test('the header is a plain row of four links: no Demo tools label or group', () => {
     for (const p of PAGES) { expect(read(p)).not.toMatch(/Demo tools|navgrp|navlbl/); }
     expect(css).not.toMatch(/navgrp|navlbl/);
   });
@@ -149,7 +152,7 @@ describe('accessibility and readability (shared)', () => {
     const html = read(p);
     expect(html).toContain('<a class="skip" href="#main">Skip to main content</a>');
     expect(html).toMatch(/<main id="main" tabindex="-1">/);
-    expect(html.indexOf('>Shop<')).toBeLessThan(html.indexOf('>Customers<'));   // the shop comes first
+    expect(html.indexOf('>Shop<')).toBeLessThan(html.indexOf('>Live demo<'));   // the shop comes before the demo pages
   });
 
   test.each(PAGES)('%s: heading levels never skip (no h1 -> h3 jump)', (p) => {
@@ -259,5 +262,107 @@ describe('Customers and Stampede', () => {
 
   test('Stampede stat tiles adapt instead of forcing two columns', () => {
     expect(sim).not.toContain('grid-template-columns:repeat(2,1fr)');
+  });
+});
+
+describe('Customers page default roster', () => {
+  const html = read('customers.html');
+  test('starts with 20 customers, within the 40-customer cap', () => {
+    expect(html).toMatch(/ensure\(20\);/);
+    expect(html).toMatch(/const MAX_CUSTOMERS = 40;/);
+  });
+  test('the starting message names the same number the page starts with', () => {
+    expect(html).toContain('>20 customers are competing for the phones.');
+    expect(html).not.toContain('>12 customers are competing');
+  });
+});
+
+// ================================================= a reviewer who has never seen the project must understand it
+describe('reviewer guidance', () => {
+  const how = () => read('how.html');
+  const css = read('style.css');
+  const demoPages = ['customers.html', 'sim.html'];
+
+  test('every page says payments are simulated, in a visible strip under the header', () => {
+    for (const p of [...PAGES, 'how.html']) {
+      const html = read(p);
+      expect(html).toMatch(/<div class="demo-strip" role="note">[^<]*(<b>[^<]*<\/b>)?[^<]*payments are simulated/i);
+      expect(html.indexOf('class="demo-strip"')).toBeGreaterThan(html.indexOf('</header>'));
+      expect(html.indexOf('class="demo-strip"')).toBeLessThan(html.indexOf('<main'));
+    }
+  });
+
+  test('the How it works page answers all six questions, each with a Try it link that starts a real demo', () => {
+    const html = how();
+    for (let q = 1; q <= 6; q++) expect(html).toContain(`data-q="${q}"`);
+    const tries = [...html.matchAll(/<a class="btn [^"]*" data-try="(\d)" href="([^"]+)"/g)];
+    expect(tries.map((m) => m[1])).toEqual(['1', '2', '3', '4', '5', '6']);
+    for (const [, , href] of tries) expect(href).toMatch(/^\/(customers|sim)\.html\?demo=[a-z0-9]+$/);
+    expect(html).toContain('Which 10');
+    expect(html).toContain('thousands');
+  });
+
+  test('How it works is kept simple: no simulated section, no live proof panel, no technology table or tech chips', () => {
+    const html = how();
+    expect(html).not.toMatch(/real-grid|Razorpay|What is real|Simulated/);
+    expect(html).not.toMatch(/id="proof"|mountProof|src="\/common\.js"/);
+    expect(html).not.toMatch(/<table|Technologies|class="chips?"/);
+    const foot = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
+    expect(foot).not.toMatch(/Node|Redis|Postgre|Lua|simulated/i);          // the page's own footer is plain English too
+  });
+
+  test('"what happens when you press Add to cart" is five plain steps a non-technical reader can follow', () => {
+    const html = how();
+    const flow = html.slice(html.indexOf('<ol class="flow"'), html.indexOf('</ol>', html.indexOf('<ol class="flow"')));
+    expect((flow.match(/class="flow-step"/g) || []).length).toBe(5);
+    expect(html).toMatch(/What happens when you press Add to cart/);
+    // no product names or engineering words anywhere in the flow
+    expect(flow).not.toMatch(/OpenResty|NGINX|Node|Redis|Postgres|BullMQ|Lua|\bAPI\b|atomic|stateless|edge|server|database|worker|rate.?limit|queue|cache/i);
+    // every step is short: a label, a bold title and at most two sentences
+    for (const step of flow.split('class="flow-step"').slice(1)) {
+      const words = step.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).length;
+      expect(words).toBeLessThanOrEqual(45);
+    }
+    for (const must of ['five minutes', 'waiting line', 'same phone']) expect(flow).toContain(must);
+  });
+
+  test.each(demoPages)('%s has a four-step guide, a live proof panel and understands ?demo=', (p) => {
+    const html = read(p);
+    expect((html.match(/<ol class="guide"[\s\S]*?<\/ol>/) || [''])[0].match(/<li>/g)).toHaveLength(4);
+    expect(html).toContain('id="proof"');
+    expect(html).toContain("get('demo')");
+    expect(html).toContain('id="demoNote"');
+  });
+
+  test('four nav links still fit one row on a 375px phone: tighter gap, padding and type than the three-link header', () => {
+    const phone = css.slice(css.lastIndexOf('@media(max-width:560px)'));
+    expect(phone).toMatch(/\.top nav\{[^}]*gap:0/);
+    expect(phone).toMatch(/\.top nav a\{[^}]*padding:8px 7px[^}]*font-size:13\.5px/);
+  });
+
+  test('the Shop page points first-time visitors to How it works', () => {
+    expect(read('index.html')).toMatch(/<a class="tour" href="\/how\.html">/);
+  });
+
+  test('the shared script provides the proof panel and the page polls it politely', () => {
+    const js = read('common.js');
+    expect(js).toContain('/api/dev/proof');
+    expect(js).toMatch(/proof:\s*mountProof|mountProof/);
+    expect(js).toMatch(/document\.hidden/);
+  });
+
+  test('the proof panel words every check plainly and shows no internal ids', () => {
+    const js = read('common.js');
+    for (const w of ['Nothing oversold', 'Every unit accounted for', 'Redis and the database agree', 'Audit log complete']) expect(js).toContain(w);
+    expect(js).toContain('Got a phone');
+    expect(js).toContain('Put in line');
+    expect(js).not.toMatch(/reservationId/);
+  });
+
+  test('guide, proof and flow components are styled and stay one column on phones', () => {
+    for (const sel of ['.demo-strip', '.guide', '.checks', '.flow', '.qcard', '.tour']) expect(css).toContain(sel);
+    const phone = css.slice(css.indexOf('@media(max-width:560px)'));
+    expect(phone).toMatch(/\.guide\{[^}]*grid-template-columns:1fr/);
+    expect(phone).toMatch(/\.flow\{[^}]*grid-template-columns:1fr/);
   });
 });

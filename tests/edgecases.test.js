@@ -52,7 +52,7 @@ describe('hostile or broken input', () => {
 
 describe('the sale window', () => {
   test('after the sale ends => 410 and stock is untouched', async () => {
-    t = await build({ totalStock: 3, saleEndAt: Date.now() - 500 });
+    t = await build({ totalStock: 3, saleEndAt: Date.now() - 60_000 });
     const r = await t.cart('late');
     expect(r.status).toBe(410);
     expect(await t.svc.inventory.stockLeft()).toBe(3);
@@ -255,5 +255,53 @@ describe('the waiting line closes when every unit is sold for good', () => {
     await payFor('A', a.body.reservationId);
     expect((await t.cart('B')).status).toBe(201);
     expect(t.svc.inventory.state.lineFull).toBe(false);
+  });
+});
+
+describe('changing the stock number and restarting (inventory is configurable)', () => {
+  // A restart is simulated by changing the setting and running the same boot step again on the
+  // SAME Postgres and Redis, which is exactly what `docker compose up` with a new TOTAL_STOCK does.
+  const restartWith = async (total) => { t.config.totalStock = total; await t.svc.inventory.initSale(); };
+  const row = async () => (await t.db.query('SELECT total, available FROM inventory WHERE sku=$1', [t.config.sku])).rows[0];
+  const clickAll = async (n) => (await Promise.all(Array.from({ length: n }, (_, i) => t.cart(pad(i + 50))))).map((r) => r.status);
+
+  test('lowering 10 to 3: the database, Redis and the API agree, and only 3 are sold', async () => {
+    t = await build({ totalStock: 10 });
+    await restartWith(3);
+    expect(await row()).toEqual({ total: 3, available: 3 });
+    expect(await t.svc.inventory.stockLeft()).toBe(3);
+    const codes = await clickAll(6);
+    expect(codes.filter((c) => c === 201)).toHaveLength(3);
+    expect(codes.filter((c) => c === 409)).toHaveLength(3);
+    expect((await invariant()).invariantOk).toBe(true);
+  });
+
+  test('raising 10 to 25 sells 25', async () => {
+    t = await build({ totalStock: 10 });
+    await restartWith(25);
+    expect(await row()).toEqual({ total: 25, available: 25 });
+    const codes = await clickAll(30);
+    expect(codes.filter((c) => c === 201)).toHaveLength(25);
+    expect((await invariant()).invariantOk).toBe(true);
+  });
+
+  test('once carts are held the stock number is locked: a restart with a different one changes nothing (see rules.test.js)', async () => {
+    t = await build({ totalStock: 10 });
+    for (let i = 0; i < 4; i++) expect((await t.cart(pad(i))).status).toBe(201);
+    await restartWith(6);
+    expect(await row()).toEqual({ total: 10, available: 6 });
+    expect(await t.svc.inventory.stockLeft()).toBe(6);
+    await restartWith(2);
+    expect(await row()).toEqual({ total: 10, available: 6 });
+    expect((await t.cart(pad(0))).status).toBe(200);           // customer 0 still holds their unit
+    expect((await invariant()).invariantOk).toBe(true);
+  });
+
+  test('restarting with the SAME number leaves live stock alone (a rolling restart must not reset it)', async () => {
+    t = await build({ totalStock: 10 });
+    for (let i = 0; i < 3; i++) await t.cart(pad(i));
+    await restartWith(10);
+    expect(await t.svc.inventory.stockLeft()).toBe(7);
+    expect(await row()).toEqual({ total: 10, available: 7 });
   });
 });

@@ -55,3 +55,30 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_payment_id TEXT;
 
 -- one paid order per reservation: a second captured payment for the same cart must be refunded
 CREATE UNIQUE INDEX IF NOT EXISTS orders_one_paid_per_reservation ON orders (reservation_id) WHERE status = 'PAID';
+
+-- FR14: the allocation rules the sale runs under. They stay editable until the first customer
+-- reserves; from then on they are locked and a restart with different settings cannot change them.
+CREATE TABLE IF NOT EXISTS sale_rules (
+  sku        TEXT PRIMARY KEY,
+  total      INTEGER NOT NULL CHECK (total >= 0),
+  start_at   TIMESTAMPTZ NOT NULL,
+  end_at     TIMESTAMPTZ,
+  locked_at  TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- FR11: the allocation audit log. Append-only by design: the code only ever inserts, and event_key
+-- makes a replayed write (a queue retry) a no-op. `at` is the instant Redis made the decision, and
+-- `seq` (RESERVED only) is Redis's own decision counter, so same-millisecond winners keep their order.
+CREATE TABLE IF NOT EXISTS allocation_log (
+  id             BIGSERIAL PRIMARY KEY,
+  at             TIMESTAMPTZ NOT NULL,
+  sku            TEXT NOT NULL,
+  event          TEXT NOT NULL CHECK (event IN ('RESERVED','WAITLISTED','PROMOTED','RELEASED','CONFIRMED','REJECTED','RULES_LOCKED','RULE_CHANGE_IGNORED')),
+  user_id        TEXT,
+  reservation_id TEXT,
+  seq            BIGINT,
+  detail         JSONB NOT NULL DEFAULT '{}',
+  event_key      TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS allocation_log_sku_id ON allocation_log (sku, id);

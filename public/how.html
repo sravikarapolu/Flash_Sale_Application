@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carelon Marketplace | How it works</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/"><span class="mark"></span><span><b>Carelon Marketplace</b><small>Shop smarter. Every day, every festival.</small></span></a>
+  <nav aria-label="Pages">
+    <a class="on" aria-current="page" href="/how.html" title="A two-minute tour of the design, with live demos">How it works</a>
+    <a href="/" title="The customer's view of the sale">Shop</a>
+    <a href="/customers.html" title="Watch 20 named customers compete for 10 phones">Live demo</a>
+    <a href="/sim.html" title="Release up to 1,000 virtual customers at once">Load test</a>
+  </nav>
+</div></header>
+<div class="demo-strip" role="note"><b>Demo build.</b> Payments are simulated: no card or real money is used. Stock, the waiting line, expiry and the database are all real.</div>
+
+<main id="main" tabindex="-1">
+  <section class="flash-banner" aria-label="Summary">
+    <div>
+      <span class="fb-kicker">Start here</span>
+      <h1>How this flash sale stays fair</h1>
+      <p>Ten phones at &#8377;10,000 (half of &#8377;20,000), and twenty customers who all press Add to cart in the same instant. This page answers the six questions in the brief, and every answer has a button that makes it happen live.</p>
+      <div class="hero-actions">
+        <a class="btn btn-light btn-lg" href="/customers.html?demo=together">Watch 20 customers compete</a>
+        <a class="btn btn-ghost btn-lg" href="/">Open the shop</a>
+      </div>
+    </div>
+  </section>
+
+  <h2 class="sec-h">What happens when you press Add to cart</h2>
+  <p class="sec-sub">Five simple steps, all over in a fraction of a second.</p>
+  <ol class="flow" aria-label="What happens when you press Add to cart">
+    <li class="flow-step"><small>Step 1</small><b>You press the button</b>Your click is sent to the shop. A doorman at the entrance stops anyone from clicking too many times, so nobody can hog the sale.</li>
+    <li class="flow-step"><small>Step 2</small><b>The shop picks it up</b>Many identical shop computers are working at once, and your click goes to whichever is free. A big crowd is shared out evenly.</li>
+    <li class="flow-step"><small>Step 3</small><b>One decision at a time</b>One keeper of the stock takes clicks in arrival order. A phone left is set aside for you; none left, you join the waiting line. The same phone never goes to two people.</li>
+    <li class="flow-step"><small>Step 4</small><b>It is written down for good</b>Every winner goes into a permanent record, with a rule that refuses to hand out more than ten phones, or two phones to one person.</li>
+    <li class="flow-step"><small>Step 5</small><b>Five minutes to pay</b>A clock starts. If you do not pay in five minutes, your phone goes to the first person in the waiting line, who gets their own five minutes.</li>
+  </ol>
+
+  <h2 class="sec-h">Six questions, six live answers</h2>
+  <p class="sec-sub">Press <b>Try it</b> on any card. The demo resets the sale first, so you always start from ten phones. Each demo page shows a live proof panel that checks the result.</p>
+  <div class="qgrid">
+
+    <article class="card qcard" data-q="1">
+      <div class="qhead"><span class="qn" aria-hidden="true">1</span><h3>Which 10 of the 20 customers get a phone?</h3></div>
+      <p>The first 10 whose click reaches the server: first come, first served. Redis puts every click into one line and numbers it, so there are no ties to break and no luck involved. The audit trail shows the number each decision got.</p>
+      <a class="btn btn-primary" data-try="1" href="/customers.html?demo=order">Try it: watch them click one by one</a>
+    </article>
+
+    <article class="card qcard" data-q="2">
+      <div class="qhead"><span class="qn" aria-hidden="true">2</span><h3>What happens when 20 customers click at the same instant?</h3></div>
+      <p>All 20 requests arrive together, but Redis works through them one at a time in microseconds. Ten get a phone. The other ten are told clearly and join a numbered waiting line. Nobody sees an error page.</p>
+      <a class="btn btn-primary" data-try="2" href="/sim.html?demo=20">Try it: release 20 at once</a>
+    </article>
+
+    <article class="card qcard" data-q="3">
+      <div class="qhead"><span class="qn" aria-hidden="true">3</span><h3>How do we make sure only 10 are ever allocated?</h3></div>
+      <p>Taking a unit and recording its holder happen in the same single step, so two requests can never both see &ldquo;one left&rdquo;. As a second wall, the database has its own rule that stock can never go below zero, so even a bug could not oversell.</p>
+      <a class="btn btn-primary" data-try="3" href="/sim.html?demo=100">Try it: send 100 customers for 10 phones</a>
+    </article>
+
+    <article class="card qcard" data-q="4">
+      <div class="qhead"><span class="qn" aria-hidden="true">4</span><h3>How do we stop one unit going to two customers?</h3></div>
+      <p>A unit becomes a reservation with exactly one owner, created in that same step, and each customer can hold only one. A unit moves on only after it is released, and the hand-over is also one step. The database refuses a second active reservation per customer.</p>
+      <a class="btn btn-primary" data-try="4" href="/customers.html?demo=together">Try it: all 20 click together</a>
+    </article>
+
+    <article class="card qcard" data-q="5">
+      <div class="qhead"><span class="qn" aria-hidden="true">5</span><h3>What if a customer adds to cart but never pays?</h3></div>
+      <p>A reservation is held for five minutes. If it is not paid, the worker releases it and the unit goes straight to the first customer in line, who gets a full five minutes of their own. A payment that arrives too late is refunded automatically.</p>
+      <a class="btn btn-primary" data-try="5" href="/customers.html?demo=expire">Try it: let unpaid carts run out</a>
+    </article>
+
+    <article class="card qcard" data-q="6">
+      <div class="qhead"><span class="qn" aria-hidden="true">6</span><h3>What if thousands of customers click at once?</h3></div>
+      <p>The edge gate limits each visitor and sheds extra load, the API servers are stateless so more can be added, and a click costs about one Redis call. On one laptop this handled roughly 16,000 to 28,000 requests a second and still produced exactly 10 winners.</p>
+      <a class="btn btn-primary" data-try="6" href="/sim.html?demo=1000">Try it: release 1,000 at once</a>
+    </article>
+
+  </div>
+</main>
+
+<footer class="foot">Carelon Marketplace &middot; ten phones, first come, first served, never oversold</footer>
+
+</body>
+</html>

@@ -18,7 +18,7 @@ async function main() {
   const runWorker = config.role === 'worker' || config.role === 'all';
 
   await svc.start({ api: runApi, jobs: runWorker });
-  const worker = runWorker ? startWorker(config, createPersistHandlers({ db, metrics })) : null;
+  const worker = runWorker ? startWorker(config, createPersistHandlers({ db, metrics, strictOrder: config.persistMode === 'async' })) : null;
 
   let server = null;
   if (runApi) {

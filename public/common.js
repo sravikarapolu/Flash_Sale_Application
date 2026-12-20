@@ -38,5 +38,50 @@
   // must read the TRUE stock, so they add a throwaway query string, which makes the edge fetch a fresh copy.
   const fresh = (url) => url + (url.includes('?') ? '&' : '?') + '_=' + Date.now() + Math.random().toString(36).slice(2, 6);
 
-  window.FS = { $, rupee, esc, mmss, clock, api, explain, validId, fresh, SKU: 'phone' };
+  // ---------------------------------------------------------------- live proof panel
+  // Shows, from the server's own records, that nothing is oversold. Polled every 2 s, and only while the tab is visible.
+  const WHAT = {
+    RESERVED: 'Got a phone', WAITLISTED: 'Put in line', PROMOTED: 'Phone handed on from the line', RELEASED: 'Phone given back',
+    CONFIRMED: 'Paid', REJECTED: 'Sold out', RULES_LOCKED: 'Sale rules locked', RULE_CHANGE_IGNORED: 'Rule change ignored',
+  };
+  const check = (ok, title, detail, badge) =>
+    '<li class="chk ' + (ok === null ? 'warn' : ok ? 'ok' : 'bad') + '"><span class="chk-dot" aria-hidden="true">' + (ok === null ? '!' : ok ? '\u2713' : '\u2715') + '</span>' +
+    '<span class="chk-body"><b>' + title + '</b><span>' + detail + '</span></span><span class="chk-badge">' + badge + '</span></li>';
+
+  function renderProof(box, p) {
+    const when = (iso) => new Date(iso).toLocaleTimeString([], { hour12: false });
+    const lines = [
+      check(p.oversold === 0, 'Nothing oversold', (p.held + p.paid) + ' phone(s) handed out, ' + p.total + ' in stock', p.oversold === 0 ? 'Oversold: 0' : 'Oversold: ' + p.oversold),
+      check(p.accounted, 'Every unit accounted for', p.available + ' on the shelf + ' + p.held + ' in carts + ' + p.paid + ' paid = ' + p.total + ' &middot; ' + p.waiting + ' waiting in line', p.accounted ? 'Adds up' : 'Mismatch'),
+      check(p.storesAgree ? true : null, 'Redis and the database agree', p.storesAgree ? 'Both stores show the same stock' : 'They differ by ' + p.drift + ' for a moment while a save is in flight', p.storesAgree ? 'In sync' : 'Settling'),
+      check(p.audit.ok, 'Audit log complete', p.audit.logged + ' of ' + p.audit.reservations + ' reservations recorded' + (p.audit.missing ? ', ' + p.audit.missing + ' missing' : ''), p.audit.ok ? 'Complete' : 'Gaps'),
+    ].join('');
+    const rows = p.trail.length
+      ? p.trail.map((e) => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.userId || '\u2013') + '</td><td>' + esc(WHAT[e.event] || e.event) + '</td><td class="num">' + (e.seq == null ? '' : '#' + e.seq) + '</td></tr>').join('')
+      : '<tr><td colspan="4" class="empty-row">No decisions yet. Run a demo and each one appears here, newest first.</td></tr>';
+    box.innerHTML =
+      '<div class="proof-head"><h2>Live proof</h2><span class="live-pill"><i aria-hidden="true"></i>Live</span></div>' +
+      '<p class="hint">Read from the server every two seconds. These are the checks that show nothing is oversold.</p>' +
+      '<ul class="checks">' + lines + '</ul>' +
+      '<h3 class="trail-h">Latest decisions <small>newest first &middot; #n is the order Redis decided</small></h3>' +
+      '<div class="trail-wrap"><table class="tbl trail"><thead><tr><th>Time</th><th>Customer</th><th>What happened</th><th class="num">Order</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function mountProof(id) {
+    const box = $(id); if (!box) return;
+    box.setAttribute('aria-live', 'off');
+    let busy = false;
+    async function tick() {
+      if (busy || document.hidden) return; busy = true;
+      const r = await api(fresh('/api/dev/proof'));
+      busy = false;
+      if (r.ok && r.body && r.body.audit) return renderProof(box, r.body);
+      box.innerHTML = '<div class="proof-head"><h2>Live proof</h2></div><div class="notice ' + (r.status === 404 ? 'info' : 'bad') + '">' +
+        (r.status === 404 ? 'The live proof needs demo mode, which is switched off on this server.' : 'Cannot reach the server. Retrying&hellip;') + '</div>';
+    }
+    tick(); setInterval(tick, 2000);
+    document.addEventListener('visibilitychange', tick);
+  }
+
+  window.FS = { $, rupee, esc, mmss, clock, api, explain, validId, fresh, mountProof, SKU: 'phone' };
 })();

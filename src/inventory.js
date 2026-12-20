@@ -36,16 +36,147 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
     return Number(s) * 1000 + Math.floor(Number(us) / 1000);
   }
 
+  // ------------------------------------------------------------------ audit log (FR11)
+
+  // Audit writes that are not on the winner's critical path (a customer put in line) run in the
+  // background, a couple at a time. Without that limit a stampede of thousands of customers put in line
+  // would take every database connection and starve the winners' own write-through reservations.
+  // The backlog is bounded by the waiting-line cap. flushAudit() lets shutdown and tests wait for it.
+  const pendingAudit = new Set();
+  const auditBacklog = [];
+  let auditRunning = 0;
+  function pumpAudit() {
+    while (auditRunning < (config.auditConcurrency || 2) && auditBacklog.length) {
+      const { job, resolve } = auditBacklog.shift();
+      auditRunning++;
+      Promise.resolve().then(job)
+        .catch((e) => log.error(`[audit] ${e.message}`))
+        .finally(() => { auditRunning--; resolve(); pumpAudit(); });
+    }
+  }
+  function trackAudit(job) {
+    const done = new Promise((resolve) => auditBacklog.push({ job, resolve }));
+    pendingAudit.add(done);
+    done.then(() => pendingAudit.delete(done));
+    pumpAudit();
+  }
+  async function flushAudit() { while (pendingAudit.size) await Promise.allSettled([...pendingAudit]); }
+
+  /** The log, oldest first. `after` is the last id already seen, so a reader can page through it. */
+  async function listAudit({ after = 0, limit = 200 } = {}) {
+    const { rows } = await db.query(
+      `SELECT id, at, event, user_id, reservation_id, seq, detail FROM allocation_log
+       WHERE sku=$1 AND id > $2 ORDER BY id LIMIT $3`, [config.sku, after, limit]);
+    return rows.map((r) => ({
+      id: Number(r.id), at: +new Date(r.at), event: r.event, userId: r.user_id, reservationId: r.reservation_id,
+      seq: r.seq == null ? null : Number(r.seq), detail: typeof r.detail === 'string' ? JSON.parse(r.detail) : r.detail,
+    }));
+  }
+
+  /** The latest decisions, newest first, with only what a viewer needs (no reservation ids, no detail). */
+  async function recentAudit(limit = 12) {
+    const { rows } = await db.query(
+      `SELECT id, at, event, user_id, seq FROM allocation_log WHERE sku=$1 ORDER BY id DESC LIMIT $2`,
+      [config.sku, Math.min(50, Math.max(1, limit))]);
+    return rows.map((r) => ({ id: Number(r.id), at: new Date(r.at).toISOString(), event: r.event, userId: r.user_id,
+      seq: r.seq == null ? null : Number(r.seq) }));
+  }
+
+  /** Proof the log is complete: every reservation that was given must have a RESERVED or PROMOTED entry. */
+  async function auditCheck() {
+    const given = (await db.query(`SELECT id FROM reservations WHERE sku=$1 AND status <> 'REJECTED'`, [config.sku])).rows.map((r) => r.id);
+    const logged = new Set((await db.query(
+      `SELECT reservation_id FROM allocation_log WHERE sku=$1 AND event IN ('RESERVED','PROMOTED')`, [config.sku])).rows.map((r) => r.reservation_id));
+    const missing = given.filter((id) => !logged.has(id));
+    return { reservations: given.length, logged: given.length - missing.length, missing, ok: missing.length === 0 };
+  }
+
+  // ------------------------------------------------------------------ the rules lock (FR14)
+
+  let requestedRules = null;   // what the operator asked for at the latest boot (a dev reset starts from this)
+
+  /**
+   * The allocation rules (how many units, when the sale opens and closes) are fixed once anyone has
+   * taken part. Before the first reservation they follow the settings freely. After it, the stored
+   * rules win: a restart with different settings cannot un-start a running sale, end it early or add
+   * stock. Each ignored change is warned about and written to the audit log, once.
+   */
+  async function applyRules() {
+    const sku = config.sku;
+    const asked = { totalStock: config.totalStock, startAt: config.saleStartAt, endAt: config.saleEndAt || 0 };
+    requestedRules = { ...asked };
+    const stored = (await db.query('SELECT total, start_at, end_at, locked_at FROM sale_rules WHERE sku=$1', [sku])).rows[0];
+    const taken = Number((await db.query('SELECT count(*) AS n FROM reservations WHERE sku=$1', [sku])).rows[0].n) > 0;
+    const when = (ms) => (ms ? new Date(ms) : null);
+    const note = async (event, key, detail) => persist.soft('audit', { key, at: await redisNowMs(), sku, event, detail });
+
+    if (!stored) {
+      await db.query(
+        `INSERT INTO sale_rules (sku, total, start_at, end_at, locked_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (sku) DO NOTHING`,
+        [sku, asked.totalStock, new Date(asked.startAt), when(asked.endAt), taken ? new Date() : null]);
+      if (taken) await note('RULES_LOCKED', `RULES_LOCKED:${sku}`, { reason: 'reservations already exist', ...asked });
+      return;
+    }
+    if (!taken && !stored.locked_at) {
+      await db.query('UPDATE sale_rules SET total=$2, start_at=$3, end_at=$4, updated_at=now() WHERE sku=$1',
+        [sku, asked.totalStock, new Date(asked.startAt), when(asked.endAt)]);
+      return;
+    }
+
+    const kept = { totalStock: stored.total, startAt: +new Date(stored.start_at), endAt: stored.end_at ? +new Date(stored.end_at) : 0 };
+    const refused = [];
+    if (asked.totalStock !== kept.totalStock) refused.push(['totalStock', asked.totalStock, kept.totalStock]);
+    if (config.saleStartExplicit && asked.startAt !== kept.startAt) refused.push(['saleStartAt', asked.startAt, kept.startAt]);
+    if (asked.endAt !== kept.endAt) refused.push(['saleEndAt', asked.endAt, kept.endAt]);
+    config.totalStock = kept.totalStock; config.saleStartAt = kept.startAt; config.saleEndAt = kept.endAt;
+
+    if (!stored.locked_at) {
+      const r = await db.query('UPDATE sale_rules SET locked_at=now() WHERE sku=$1 AND locked_at IS NULL', [sku]);
+      if (r.rowCount) await note('RULES_LOCKED', `RULES_LOCKED:${sku}`, { reason: 'first reservation made', ...kept });
+    }
+    for (const [rule, wanted, keptValue] of refused) {
+      log.warn(`[rules] ${rule} is locked because customers have already taken part: ignoring ${wanted}, keeping ${keptValue}`);
+      await note('RULE_CHANGE_IGNORED', `RULE_CHANGE_IGNORED:${sku}:${rule}:${wanted}`, { rule, asked: wanted, kept: keptValue });
+    }
+  }
+
   // ------------------------------------------------------------------ seeding & recovery
 
   /** Seed the sale: Postgres is the truth; Redis is derived from it. */
   async function initSale() {
+    await applyRules();           // FR14: may replace the settings with the locked ones
     await db.query(
       `INSERT INTO inventory (sku,total,available,price) VALUES ($1,$2,$2,$3)
        ON CONFLICT (sku) DO NOTHING`,
       [config.sku, config.totalStock, salePrice(config)]);
-    if (!(await redis.exists(k.stock))) await recoverFromDb('boot');
+    const changed = await applyConfiguredStock();
+    if (!changed && !(await redis.exists(k.stock))) await recoverFromDb('boot');
     await redis.hmset(k.sale, 'startAt', String(config.saleStartAt), 'endAt', String(config.saleEndAt || 0));
+  }
+
+  /**
+   * TOTAL_STOCK is configurable, so a restart with a different number must take effect on a database
+   * that already holds a sale. Without this the row keeps its old total and Redis keeps its old counter:
+   * the API reports the new number while the old one is still being sold.
+   *
+   * Carts that are already held or paid are never cancelled: the new total is never below them, and the
+   * units left are the new total minus them. Only a real change does anything, so a rolling restart with
+   * the same number leaves live stock alone. Redis is then rebuilt from Postgres under the recovery lock.
+   */
+  async function applyConfiguredStock() {
+    const inv = (await db.query('SELECT total FROM inventory WHERE sku=$1', [config.sku])).rows[0];
+    if (!inv || inv.total === config.totalStock) return false;
+    const inUse = Number((await db.query(
+      `SELECT count(*) AS n FROM reservations WHERE sku=$1 AND status IN ('HELD','CONFIRMED')`, [config.sku])).rows[0].n);
+    const total = Math.max(config.totalStock, inUse);
+    if (total !== config.totalStock) {
+      log.warn(`[stock] TOTAL_STOCK=${config.totalStock} is below the ${inUse} units already held or sold; keeping ${total}`);
+    }
+    await db.query('UPDATE inventory SET total=$2, available=$3, updated_at=now() WHERE sku=$1',
+      [config.sku, total, total - inUse]);
+    log.warn(`[stock] TOTAL_STOCK changed ${inv.total} -> ${total}; ${total - inUse} unit(s) available`);
+    await recoverFromDb('stock-config-changed');
+    return true;
   }
 
   /**
@@ -101,13 +232,19 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
       await db.query('DELETE FROM orders');
       await db.query('DELETE FROM webhook_events');
       await db.query('DELETE FROM reservations');
+      await db.query('DELETE FROM allocation_log WHERE sku=$1', [config.sku]);
+      await db.query('DELETE FROM sale_rules WHERE sku=$1', [config.sku]);
       await db.query('DELETE FROM inventory WHERE sku=$1', [config.sku]);
+      if (requestedRules) {   // a reset starts from what the operator last asked for, not from locked values
+        config.totalStock = requestedRules.totalStock; config.saleStartAt = requestedRules.startAt; config.saleEndAt = requestedRules.endAt;
+      }
       state.soldOut = false; state.lineFull = false;
       await db.query(
         `INSERT INTO inventory (sku,total,available,price) VALUES ($1,$2,$2,$3)`,
         [config.sku, config.totalStock, salePrice(config)]);
       await redis.set(k.stock, String(config.totalStock));
       await redis.hmset(k.sale, 'startAt', String(config.saleStartAt), 'endAt', String(config.saleEndAt || 0));
+      await applyRules();     // a fresh, unlocked rule record for the new sale
     } finally {
       await redis.del(k.recoverLock);
     }
@@ -134,7 +271,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
 
   async function reserve(userId) {
     const id = crypto.randomUUID();
-    const [rawCode, rid, rawExp] = await redis.reserveUnit(
+    const [rawCode, rid, rawExp, rawSeq] = await redis.reserveUnit(
       k.stock, k.sale, k.user(userId), k.resv(id), k.expiries, k.waitlist,
       id, userId, ttlMs, nowArg());
     const code = Number(rawCode);
@@ -145,7 +282,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
       // WRITE-THROUGH: the customer is only told "reserved" once Postgres has it.
       let outcome;
       try {
-        outcome = await persist.reserve({ id, sku: config.sku, userId, expiresAt });
+        outcome = await persist.reserve({ id, sku: config.sku, userId, expiresAt, at: expiresAt - ttlMs, seq: Number(rawSeq) || null });
       } catch (e) {
         await release(id, 'CANCELLED').catch(() => {}); // roll the hold back, then let the caller retry
         throw e;
@@ -175,8 +312,14 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
   /** Join the line in ONE round trip (idempotent). { holds, position|null when the line is full } */
   async function joinLine(userId) {
     const score = Date.now() * 1000 + (wlSeq++ % 1000); // arrival order, stable within a millisecond
-    const r = Number(await redis.joinLine(
-      k.waitlist, k.user(userId), k.expiries, k.stock, userId, config.waitlistCap, score));
+    const [rawPos, fresh] = await redis.joinLine(
+      k.waitlist, k.user(userId), k.expiries, k.stock, userId, config.waitlistCap, score);
+    const r = Number(rawPos);
+    if (Number(fresh) === 1) {
+      // recorded once per customer, off the request path: a stampede of losers must not wait on the database
+      trackAudit(async () => persist.soft('audit', {
+        key: `WAITLISTED:${userId}:${score}`, at: await redisNowMs(), sku: config.sku, event: 'WAITLISTED', userId, detail: { position: r } }));
+    }
     if (r === -2) return { holds: true, position: null, closed: false };
     if (r === -3) return { holds: false, position: null, closed: true };   // everything is sold for good
     return { holds: false, position: r === -1 ? null : r, closed: false };
@@ -222,14 +365,14 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
 
     if (Number(ok) !== 1) return { released: false, promoted: null };
     metrics.released.inc({ reason: status.toLowerCase() });
-    await persist.soft('release', { id, sku: config.sku, status });
+    await persist.soft('release', { id, sku: config.sku, status, at: await redisNowMs() });
     if (status === 'EXPIRED' && releasedUser) notify(releasedUser, 'HOLD_EXPIRED', { reservationId: id });
 
     if (promotedUser) {
       // unit went straight to the next customer: stock stays 0, still sold out for everyone else
       const expiresAt = Number(promotedExp);
       metrics.promoted.inc();
-      await persist.soft('reserve', { id: promotedId, sku: config.sku, userId: promotedUser, expiresAt });
+      await persist.soft('reserve', { id: promotedId, sku: config.sku, userId: promotedUser, expiresAt, at: expiresAt - ttlMs, promotedFrom: id });
       notify(promotedUser, 'PROMOTED', { reservationId: promotedId, expiresAt });
       return { released: true, promoted: { userId: promotedUser, reservationId: promotedId, expiresAt } };
     }
@@ -242,7 +385,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
     const [rawCode, rawClosed] = await redis.confirmUnit(k.resv(id), k.expiries, k.stock, k.waitlist, k.closedLine, id);
     const r = Number(rawCode);
     if (r === 1) {
-      await persist.soft('confirm', { id });
+      await persist.soft('confirm', { id, at: await redisNowMs() });
       if (Number(rawClosed) > 0) {   // that was the last unpaid cart: nothing can ever free up, so the line closed
         state.lineFull = true;
         const told = await redis.zrange(k.closedLine, 0, -1);
@@ -321,6 +464,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
     const confirmed = by.CONFIRMED || 0;
     const drift = redisStock - inv.available;
     metrics.drift.set(drift);
+    const audit = await auditCheck();
     return {
       total: inv.total,
       redisStock,
@@ -330,6 +474,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
       drift,
       invariantOk: redisStock + held + confirmed === inv.total, // nothing created or lost
       reservationsByStatus: by,
+      audit,
     };
   }
 
@@ -337,7 +482,7 @@ function createInventory({ redis, db, persist, notify = () => {}, metrics, confi
     keys: k, state, redisNowMs, initSale, recoverFromDb, resetSale, listReservations,
     joinLine, leaveWaitlist, waitlistSize, waitlistIds, myStatus,
     expireAllNow, reserve, getReservation, release, confirm, sweepExpired,
-    stockLeft, holdsUnit, refreshSoldOut, reconcile,
+    stockLeft, holdsUnit, refreshSoldOut, reconcile, listAudit, recentAudit, flushAudit,
   };
 }
 
