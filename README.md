@@ -1,158 +1,307 @@
-# Carelon Marketplace: Flash Sale
+# Carelon Marketplace | Diwali Mega Sale
 
-## 1. Problem statement
+🚀 Live Demo-https://flash-sale-wxrs.onrender.com/
 
-**Real-time inventory allocation for an e-commerce flash sale.**
+**A real-time flash sale system for limited inventory, simultaneous shoppers, and fair, first-come-first-served allocation.**
 
-It is the Diwali Mega Sale. One mobile phone is on offer:
+![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white) ![Express](https://img.shields.io/badge/Express-API-222222?logo=express) ![Redis](https://img.shields.io/badge/Redis-Atomic%20Allocation-DC382D?logo=redis&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Durable%20Storage-4169E1?logo=postgresql&logoColor=white) ![BullMQ](https://img.shields.io/badge/BullMQ-Background%20Jobs-B34D85) ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-- Original price **₹20,000**, **50% off**, so the sale price is **₹10,000**.
-- Only **10 units** in stock.
-- The sale starts at exactly **12:00 PM**.
-- **20 customers click "Add to Cart" at the same instant.**
+[Quick start](#quick-start) · [Live demonstrations](#live-demonstrations) · [Architecture](#system-architecture) · [Testing](#testing--validation) · [Trade-offs](#design-decisions--limitations)
 
-The system must be **fair**, **efficient**, and must **never oversell**.
+> **Reserve first. Pay next. Pass unpaid stock to the next customer.**
 
-The six questions it has to answer:
+## The challenge
 
-1. Which 10 customers get the product?
-2. What happens when all 20 click at the same time?
-3. How do you make sure only 10 units are allocated?
-4. How do you stop the same unit being given to two customers?
-5. What if a customer adds to cart but never pays?
-6. How do you handle thousands of customers clicking at once?
+At 12:00 PM, 20 customers click **Add to Cart** for the same mobile phone. Only 10 units are available.
 
----
+| Product | Original price | Discount | Sale price | Stock | Shoppers |
+|---|---:|---:|---:|---:|---:|
+| Mobile phone | ₹20,000 | 50% | **₹10,000** | 10 | 20 |
 
-## 2. Proposed solution
+The goal is to allocate inventory consistently, give customers a clearly defined opportunity to buy, and handle a sudden increase in traffic without overselling.
 
-**Reserve stock with one atomic operation, hold it briefly, and pass it on if it is not paid for.**
 
-- **Decide in one place, in one step.** The check "is there stock?" and the action "take one" happen together inside Redis as a single script, so two customers can never take the same unit. The first 10 requests Redis processes win, so the allocation is first come, first served.
-- **Reserve, then pay.** *Add to cart* reserves a unit for the customer for 5 minutes. They then pay, or the unit is released.
-- **Pass unpaid units on.** A customer who finds the phone sold out joins a waiting line. If a cart expires or is cancelled, the unit goes straight to the first person in line, who is told instantly.
-- **Keep a durable record.** PostgreSQL stores every reservation and order. A winner is saved there *before* the customer is told "reserved", and the database refuses to go below zero stock as a second guard.
-- **Protect the system from the crowd.** A gate in front of the servers limits each address, caches the sale page, and answers "sold out" itself once nothing is left, so most of a stampede never reaches the servers.
-- **Fail safe.** If anything is uncertain, the system says "sold out" or "try again". It never oversells.
+## How it works
 
-| # | Question | Answer in short |
-|---|---|---|
-| 1 | Which 10 get it? | The first 10 requests Redis executes. |
-| 2 | 20 click at once? | Redis runs them one at a time: 10 reserved, 10 sold out and put in line. |
-| 3 | Only 10 allocated? | An atomic check-and-decrement, plus a database constraint behind it. |
-| 4 | No double allocation? | Atomic decrement, one reservation per customer, idempotency keys, unique database indexes. |
-| 5 | Adds to cart, never pays? | A 5-minute hold; then the unit goes to the next person in line. |
-| 6 | Thousands at once? | An edge gate, rate limits, load shedding and stateless servers you can multiply. |
-
----
-
-## 3. System architecture
-
-```
- Customer's browser
-        │
-        ▼
- ┌───────────────────────────────────────────────┐
- │  EDGE GATE  (OpenResty)                       │
- │  per-IP limit · caches the sale page          │
- │  answers "sold out" itself once the line is   │
- │  full                                         │
- └───────────────────────┬───────────────────────┘
-                         ▼
- ┌───────────────────────────────────────────────┐
- │  API SERVERS  (Node.js + Express, many copies)│
- │  login · rate limit · bot check · load shed   │
- │  idempotency · live updates                   │
- └──────────┬────────────────────────┬───────────┘
-            │                        │
-            ▼                        ▼
- ┌────────────────────┐   ┌─────────────────────────┐
- │  REDIS             │   │  POSTGRESQL             │
- │  atomic Lua scripts│──►│  source of truth        │
- │  stock · holds ·   │   │  reservations · orders  │
- │  waiting line      │   │  final oversell guard   │
- └────────────────────┘   └─────────────────────────┘
-            ▲
-            │
- ┌──────────┴─────────────────────────────────────┐
- │  WORKER  (Node.js)                             │
- │  expires unpaid carts · hands units to the line│
- │  checks Redis against Postgres · retries writes│
- └────────────────────────────────────────────────┘
-
- Payment gateway ──signed webhook──► API ──► confirm the order, or refund
+```mermaid
+flowchart TD
+    A[20 customers click Add to Cart] --> B[Validate requests and check stock]
+    B --> C{Stock available?}
+    C -->|Yes| D[Reserve one phone for 5 minutes]
+    C -->|No| E[Join waiting line if space remains]
+    D --> F{Payment completed in time?}
+    F -->|Yes| G[Confirm order]
+    F -->|No or cancelled| H[Release reservation]
+    H --> I{Anyone waiting?}
+    I -->|Yes| J[Offer phone to next customer]
+    J --> D
+    I -->|No| K[Return phone to available stock]
 ```
 
-| Part | Responsibility |
+- The first 10 eligible requests processed by the allocation layer can reserve a phone. Other eligible customers may join the waiting line.
+- Each successful customer receives a five-minute payment window by default.
+- Expired or cancelled reservations are made available to the next eligible waiting customer, who receives a fresh payment window.
+- Live updates show customers their reservation, payment and waiting status without refreshing the page.
+
+Payments in the supplied storefront are **simulated**. No real money is collected.
+
+## Quick start
+
+### Prerequisites
+
+- Git
+- Docker Engine or Docker Desktop with Docker Compose v2
+- Node.js 22 and npm for running tests or development scripts outside containers
+
+### Run locally
+
+```bash
+git clone https://github.com/sravikarapolu/Flash_Sale_Application.git
+cd Flash_Sale_Application
+docker compose up --build --scale api=3
+```
+
+Open **[http://localhost:8080](http://localhost:8080)** once the services are healthy. Compose starts the edge gateway, three API replicas, Redis, PostgreSQL and a background worker.
+
+The default local sale opens immediately for convenient testing. To reproduce a scheduled noon opening, set `SALE_START_AT` to a future date at 12:00 PM with the appropriate time-zone offset before starting a fresh sale.
+
+Stop the services with:
+
+```bash
+docker compose down
+```
+
+PostgreSQL data is stored in a Docker volume. For a disposable local environment only, `docker compose down -v` removes the Compose volumes and their stored data. Do not use that command against data you need to retain.
+
+## Live demonstrations
+
+| Page | What to explore |
 |---|---|
-| **Edge gate** | Keeps most of a crowd away from the servers. |
-| **API servers** | Receive requests, check who the customer is, and call Redis. They hold no state, so more copies can be added. |
-| **Redis** | The fast, decisive layer: live stock, holds, expiry times and the waiting line. |
-| **PostgreSQL** | The permanent record. Redis can be rebuilt from it. |
-| **Worker** | Background jobs: expiring carts, serving the waiting line, and consistency checks. |
+| [How it works](http://localhost:8080/how.html) | Explanation of the six assessment questions |
+| [Shop](http://localhost:8080/) | Customer-facing storefront and simulated checkout |
+| [20-customer live demo](http://localhost:8080/customers.html?demo=together) | Customers competing for limited stock |
+| [Reservation expiry demo](http://localhost:8080/customers.html?demo=expire) | Release unpaid stock and observe reallocation |
+| [1,000-customer load demo](http://localhost:8080/sim.html?demo=1000) | Concurrent requests and live consistency checks |
+
+The demo pages provide controls that can reset the sale or expire holds. Use them only in a dedicated demonstration environment.
+
+## System architecture
+
+```mermaid
+flowchart LR
+    U[Customer browser] --> G[OpenResty gateway]
+    G --> A[Node.js / Express API replicas]
+    A -->|Atomic stock decision| R[(Redis + Lua)]
+    A -->|Persist reservation / order| P[(PostgreSQL)]
+    A -->|Retry eligible writes| Q[BullMQ queue]
+    Q <-->|Job storage| R
+    Q --> W[Background worker]
+    W -->|Expire and reallocate| R
+    W -->|Persist / reconcile| P
+    M[Payment simulator] -->|Payment event| A
+    A -.->|SSE live updates| U
+```
+
+| Component | Responsibility |
+|---|---|
+| OpenResty | Distributes traffic, rate-limits requests, caches public sale status and rejects excess sold-out traffic |
+| Node.js / Express | Handles authentication, request validation, reservation, checkout and notification APIs |
+| Redis / Lua | Executes indivisible stock decisions, manages temporary holds and orders the waiting line |
+| PostgreSQL | Stores durable reservations, orders and allocation history; enforces database-level safeguards |
+| BullMQ | Schedules eligible persistence work and retries failed background writes using Redis |
+| Background worker | Sweeps expired holds, promotes waiting customers and checks inventory consistency |
+| Server-Sent Events (SSE) | Pushes stock and customer-specific status updates to browsers |
+| Payment simulator | Exercises the payment workflow without actual transactions |
+
+**Important:** BullMQ does not choose the initial winners in the default configuration. Redis Lua performs the immediate allocation; successful holds are saved to PostgreSQL before confirmation. BullMQ supports persistence work and retries.
+
+## The six assessment questions
+
+| Question | Implementation |
+|---|---|
+| Which 10 customers get the phones? | First 10 eligible successful allocations at Redis, not customer device timestamps. |
+| What if all 20 click together? | API replicas handle requests concurrently; Redis serializes the atomic reservation operations. |
+| How are only 10 units allocated? | A stock check and decrement occur in a single Lua operation; PostgreSQL adds a conditional update and nonnegative stock constraint. |
+| How is duplicate allocation prevented? | Reservation ownership, idempotency checks and database uniqueness rules. |
+| What if a customer does not pay? | A worker expires the hold and promotes the next eligible waiting customer, if any. |
+| How are thousands of requests handled? | Edge caching, rate limiting, overload rejection, stateless API replicas and a sold-out short circuit. |
+
+## Consistency, fairness and recovery
+
+### Inventory invariant
+
+For a fixed stock quantity, at a reconciled state:
+
+```text
+Available + Active reservations + Confirmed purchases = Total inventory
+```
+
+Stock must remain nonnegative, and retries must not create additional reservations or paid orders. The Live proof panel and reconciliation endpoint expose checks for stock accounting, drift and audit completeness.
+
+### Fairness policy
+
+This implementation uses **first come, first served at the allocation layer**, rather than a lottery. Requests may reach Redis in a different order from when users clicked, because of network delays and server scheduling. Repeated clicks should not obtain extra stock. The waiting line follows its assigned order; the audit log records allocation decisions and their sequence. Once reservations begin, sale rules are locked against conflicting changes on restart.
+
+### Failure handling
+
+| Condition | Intended behavior |
+|---|---|
+| Duplicate request or payment event | Reuse or safely deduplicate the existing operation |
+| Redis or database unavailable | Fail closed or return a retryable response instead of granting uncertain stock |
+| Initial reservation cannot be persisted | Roll back the hold in the default synchronous persistence mode |
+| Eligible background write fails | Retry via BullMQ |
+| Redis data loss | Reconstruct durable stock and reservation state from PostgreSQL |
+| Payment arrives after release | Route through the payment reconciliation/refund logic |
+
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | HTML, CSS, vanilla JavaScript |
+| Backend | Node.js 22, Express |
+| Inventory coordination | Redis 7, Lua, ioredis |
+| Database | PostgreSQL 16, pg |
+| Background processing | BullMQ |
+| Gateway | OpenResty (NGINX + Lua) |
+| Authentication | JWT, scrypt; optional Cloudflare Turnstile |
+| Notifications | SSE, Redis pub/sub |
+| Testing | Jest, Supertest, ioredis-mock, pg-mem, autocannon, k6 |
+| Deployment | Docker Compose, Kubernetes manifests, Render blueprint |
+| Observability | Prometheus-compatible metrics |
+
+The local stack does not require paid cloud infrastructure.
+
+## Configuration
+
+The main settings are defined in [`src/config.js`](src/config.js) and [`docker-compose.yml`](docker-compose.yml). Set Compose-exposed variables in your shell or a local `.env` file before startup.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TOTAL_STOCK` | `10` | Initial sale inventory |
+| `HOLD_TTL_SEC` | `300` | Reservation duration in seconds |
+| `SALE_START_AT` | Empty | Start immediately unless a zoned timestamp is provided |
+| `SALE_END_AT` | Empty | Optional closing time |
+| `WAITLIST_CAP` | `5000` | Maximum waiting-line size |
+| `RATE_LIMIT_PER_IP` | `600` | Application-level per-IP request limit per window |
+| `MAX_INFLIGHT` | `5000` | Maximum in-flight API requests before load shedding |
+| `PAYMENT_PROVIDER` | `mock` | Payment simulator or server-side Razorpay adapter |
+
+Additional server settings include `PERSIST_MODE=sync`, `WORKER_CONCURRENCY=1` and `SWEEP_INTERVAL_MS=1000`. To override settings not exposed by Compose, explicitly pass them into the relevant service environment. `SALE_START_AT` and `SALE_END_AT` require a timezone, for example `2027-01-01T12:00:00+05:30`. Configure stock and sale rules before the first reservation.
+
+## API at a glance
+
+The default SKU is `phone`. Customer-specific endpoints require an authenticated identity. Use the development-only identity mechanism only in a test environment.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Service health |
+| POST | `/api/auth/register` | Register account |
+| POST | `/api/auth/login` | Authenticate |
+| GET | `/api/sale/phone` | Sale details and available stock |
+| POST | `/api/sale/phone/cart` | Attempt reservation |
+| GET | `/api/sale/phone/me` | Current customer state |
+| DELETE | `/api/sale/phone/waitlist` | Leave waiting line |
+| GET | `/api/reservations/:id` | View own reservation |
+| DELETE | `/api/reservations/:id` | Cancel own reservation |
+| POST | `/api/checkout/:id` | Create payment order |
+| POST | `/api/webhooks/payment` | Process verified payment event |
+| GET | `/api/sale/phone/stream` | Live stock stream |
+| GET | `/api/me/events` | Customer-specific SSE |
+| GET | `/api/dev/proof` | Demo inventory and audit checks |
+| GET | `/metrics` | Prometheus metrics |
+
+Reservation responses include `201` (new hold), `200` (existing hold), `409` (sold out), `425` (not started), `410` (ended), `429` (rate limited) and `503` (temporarily unavailable). A sold-out response may include the customer's waiting position. Administrative endpoints `/api/admin/audit` and `/api/admin/reconcile` require an admin token and are blocked by the default edge gateway.
+
+## Testing & validation
+
+Install test dependencies in the repository root:
+
+```bash
+npm ci
+npm test                # Jest suite using test stand-ins by default
+npm run test:coverage   # Coverage report
+npm run test:real       # Runs suite with temporary real Redis and PostgreSQL containers
+```
+
+For the 20-customer race, start the application with Compose and run against the gateway from another terminal:
+
+```bash
+npm run demo:race -- 20 http://localhost:8080
+```
+
+Use a fresh sale for each independent run. The race script uses demo identities and reports reservation, sold-out and other response counts. Gateway throttling may reject some requests; larger load tests need an isolated environment with suitable test limits. For sustained load testing, see [`load/`](load/) and the test-specific edge configuration [`edge/limits.loadtest.conf`](edge/limits.loadtest.conf).
+
+### Acceptance scenarios
+
+| Scenario | Expected result |
+|---|---|
+| 20 eligible requests, 10 available phones | 10 holds, 10 unsuccessful initial allocations |
+| 1,000 eligible requests, 10 available phones | At most 10 initial holds; remaining requests wait or receive a controlled rejection |
+| Repeated clicks by one customer | No extra active reservation |
+| Concurrent requests for the last phone | At most one successful allocation |
+| Unpaid hold expires | Stock is released or transferred to next eligible waiting customer |
+| Duplicate payment event | No additional confirmed order |
+| Payment competes with expiry | No double allocation; late payment handled safely |
+| Redis/database failure | Safe rejection or recovery without exceeding stock |
+
+Expected results are not substitutes for recorded test evidence.
+
+### Performance evidence
+
+The previous repository documentation reports a 190-test suite and approximately **14,300 requests/second** through the edge on one laptop, with 10 winners. The existing How it works page reports a different range (16,000–28,000 requests/second). These are historical repository-reported figures, not independently reproduced results; the precise workload, hardware and latency distribution should be recorded before comparing them.
+
+For a reproducible assessment, report offered load, achieved throughput, status-code counts (including edge rejections), P50/P95/P99 latency, worker/API replica count, queue backlog, CPU/memory, and reconciled overselling/duplicate counts. Distinguish gateway responses from completed reservations; a fast sold-out response is not a successful purchase.
+
+## Project structure
+
+```text
+Flash_Sale_Application/
+├── public/                 # Shop, walkthrough and live demos
+├── src/                    # API, inventory, payments, jobs and infrastructure
+│   ├── lua/                # Atomic Redis operations
+│   ├── app.js              # Express routes and background scheduling
+│   ├── config.js           # Application configuration
+│   └── server.js           # Service startup
+├── db/                     # Database resources
+├── edge/                   # OpenResty configuration
+├── tests/                  # Automated tests
+├── scripts/                # Race and real-infrastructure test runners
+├── load/                   # Load testing resources
+├── k8s/                    # Kubernetes deployment manifests
+├── .github/workflows/       # CI workflows
+├── Dockerfile
+├── docker-compose.yml
+├── docker-compose.test.yml
+├── render.yaml
+└── README.md
+```
+
+## Design decisions & limitations
+
+| Decision | Trade-off |
+|---|---|
+| Redis for the allocation hot path | Low-latency atomic decisions; requires durable persistence and reconciliation with PostgreSQL |
+| Synchronous persistence by default | Adds database latency but reduces the risk of acknowledging an unpersisted hold |
+| FIFO at Redis | Clear, auditable policy; not equal lottery odds and may favor faster connections |
+| Bounded waiting line and rate limits | Protect capacity; some shoppers may be turned away without a waiting position |
+| SSE for status updates | Simple server-to-browser streaming; connection capacity still requires testing |
+
+The application demonstrates one active flash-sale SKU. The storefront includes other product cards, but they do not represent independent live flash sales. The supplied Kubernetes and Render files are deployment options, not proof of a particular production capacity. A single Redis allocation layer remains a coordination bottleneck; production availability, backup and failover behavior require additional validation. The optional asynchronous persistence mode has a larger data-loss window than the default mode. Audit coverage excludes individual requests rejected at the edge or beyond the waiting-list limit.
+
+### Before a real deployment
+
+Disable `ALLOW_DEMO_HEADER` and `ENABLE_DEV_ROUTES`, replace all development secrets and database credentials, restrict internal service access, enable TLS, and review authentication, abuse prevention, persistence, recovery and payment security. The Razorpay server adapter is not connected to the demo Shop checkout. Render plan availability and hosting charges should be checked separately.
+
+## Future enhancements
+
+- Independent inventory and waiting lines for multiple live products.
+- Independently auditable lottery allocation as an alternative to FIFO.
+- Reproducible published performance results and multi-node failure testing.
+- Production payment integration, operational alerting and recovery drills.
 
 ---
 
-## 4. How it works
+**Carelon Marketplace — built to demonstrate concurrent inventory allocation, controlled traffic, and transparent customer outcomes.**
 
-Each step below names the technologies used for it.
+Repository metadata declares the ISC license in `package.json`; confirm the intended distribution terms and add a standalone license file if appropriate.
 
-### Step 1: The sale opens
-Requests before the start time are refused. The opening time, the hold deadlines and the expiry sweep all use **Redis's own clock**, so no server can disagree about when the sale began.
-
-**Technologies:** Redis `TIME`, a configurable start time (`SALE_START_AT`).
-
-### Step 2: A customer presses Add to cart
-The request passes the edge gate, then an API server. The server checks the customer's login token, applies per-customer and per-address rate limits, refuses new work if it is overloaded, and optionally runs a bot check. A retried request carrying the same idempotency key cannot reserve twice.
-
-**Technologies:** OpenResty (edge), Node.js and Express (API), JWT login tokens and scrypt password hashing (built-in `crypto`), Redis counters for rate limiting, Cloudflare Turnstile for the optional bot check.
-
-### Step 3: One unit is reserved, atomically
-The server runs one script inside Redis. In a single uninterrupted step it checks that the sale is open, checks that this customer holds nothing, checks the stock, takes one unit, and creates a hold that expires in 5 minutes. Twenty simultaneous requests are therefore processed one at a time: the first 10 win and the rest are told "sold out".
-
-**Technologies:** Redis, Lua scripts (`src/lua/reserve.lua`), `ioredis`.
-
-### Step 4: The winner is saved before they are told
-Before replying "reserved", the server writes the reservation to the database. The database independently refuses to let stock go below zero, so a bug in the fast layer still cannot oversell. If the database is unavailable, the hold is rolled back and the customer is asked to retry, so no unit is lost.
-
-**Technologies:** PostgreSQL (`pg`), a `CHECK (available >= 0)` constraint, a conditional `UPDATE`, unique indexes (one active reservation per customer, one paid order per reservation). A **BullMQ** queue retries any write that could not be saved at once.
-
-### Step 5: The customer pays
-Add to cart turns into **Pay now**, which takes the customer down to the payment section. They confirm the payment there and see **"Purchased. Your order is confirmed."** The server creates the order at its own price (₹10,000); the browser never sends an amount. The gateway confirms through a signed webhook, which is checked and de-duplicated. A payment arriving after the hold expired, or a second payment for the same cart, is refunded automatically.
-
-**Technologies:** Express routes, HMAC-signed webhooks, PostgreSQL for orders. In this demo the gateway is a **built-in simulator**; a **Razorpay** adapter is written for the server but is not connected to the Shop page, so real payments can be added later.
-
-### Step 6: Sold out? Wait in line
-A customer who finds no stock joins a first-come waiting line and is shown their position. The page updates by itself, with no refreshing.
-
-**Technologies:** a Redis sorted set for the line (ordered by arrival), **Server-Sent Events** for live updates, Redis pub/sub to reach whichever server holds that customer's connection.
-
-### Step 7: A cart is not paid, and the unit moves on
-A worker checks for expired carts every second. When a cart expires or is cancelled, one script frees the unit and, in the same atomic step, hands it to the first person in line, who is notified at once and gets a fresh 5 minutes. With nobody waiting, the unit returns to stock. When every unit is paid for, the line closes, since nothing can free up, and everyone in it is told.
-
-**Technologies:** a Node.js worker, Redis Lua scripts (`release.lua`, `confirm.lua`, `join.lua`), Server-Sent Events.
-
-### Step 8: Thousands click at once
-Most of the crowd never reaches the servers. The edge gate limits each address and caches the sale page for one second, and once the sale is sold out and the line is full it answers further clicks itself. Behind it, the servers shed load with a quick "busy" reply when overloaded, and more copies can be started.
-
-**Technologies:** OpenResty (nginx with Lua), rate-limit and load-shedding code in Node.js, Docker Compose (3 API copies), Kubernetes manifests (autoscaling the API).
-
-### Step 9: Failures are survived
-If Redis loses all its data, the app rebuilds stock, holds and paid orders from PostgreSQL, and looks "sold out" until then, never oversold. A background check compares Redis with the database and reports any drift.
-
-**Technologies:** PostgreSQL as the source of truth, a recovery routine and reconcile job in Node.js, Prometheus metrics (`prom-client`).
-
-### Step 10: What the customer sees
-Four pages served by the same Node server: **How it works** (the six questions from the brief, each with a button that runs a live demo), the **Shop** (a storefront with six product cards, where only the phone is live), **Live demo** (20 named customers competing, with a live ledger) and **Load test** (up to 1,000 virtual customers released at once). The two demo pages share a **Live proof** panel that reads the server every two seconds and shows that nothing is oversold, that Redis and the database agree, that every unit is accounted for, that the audit log is complete, and the latest allocation decisions. Every page carries a strip saying payments are simulated.
-
-**Technologies:** plain HTML, CSS and JavaScript, with no framework and no build step.
-
-### Step 11: Testing and delivery
-The 190 tests include 20 and 1,000 simultaneous customers, and they run both on in-memory stand-ins and on real Redis and Postgres. Load tests measured about 14,300 requests per second through the edge gate with exactly 10 winners every time, on one laptop.
-
-**Technologies:** Jest and Supertest, ioredis-mock and pg-mem, Docker and Docker Compose, autocannon and k6 for load, Kubernetes manifests, a GitHub Actions workflow, and a Render blueprint for a public deployment.
-
-### Step 12: Fixed rules and an audit trail
-Once the first customer has reserved, the sale's rules (how many units, when it opens and closes) are locked in PostgreSQL. A restart with different settings cannot change them, and each refused change is recorded. Every decision is also written to an append-only audit log, in the same transaction as the reservation it concerns: who was reserved a unit and in what order (Redis's own decision counter), who was put in line, who was released or passed over, and who paid. An audit check on the reconcile report proves that every reservation has an entry. Customers turned away at the edge, or beyond the waiting-line limit, are counted in metrics but not listed one by one.
-
-**Technologies:** PostgreSQL tables `sale_rules` and `allocation_log`, a decision counter inside the Redis Lua reserve script, and read-only endpoints `GET /api/admin/audit` (admin token) and `GET /api/dev/audit` (demo).
